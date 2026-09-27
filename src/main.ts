@@ -1,7 +1,7 @@
 import { App, ButtonComponent, type Editor, FuzzySuggestModal, MarkdownRenderChild, MarkdownView, Menu, Modal, Notice, Plugin, TFile, type WorkspaceLeaf } from 'obsidian';
 import type { ImageRef, Region } from './types';
 import { INDEX_PATH, ROOT, RegionStore } from './store';
-import { CROP_LANGUAGE, embedInsertion } from './region-note';
+import { appendEmbed, CROP_LANGUAGE, embedInsertion } from './region-note';
 import { renderCrop, type CropHost } from './crop-block';
 import { articleImages, ImageCandidate, imageSize, isImage, prepareImage } from './media';
 import { scanMediaCleanup, trashUnusedMedia, type MediaCleanupOptions } from './media-cleanup';
@@ -148,6 +148,14 @@ export default class ImageAnnotationPlugin extends Plugin implements CropHost {
   if(!(view instanceof MarkdownView)||!view.file)throw new Error('Open the note you want to insert into, then try again.');
   this.placeEmbed(view.editor,this.embedText(region,view.file.path));
   new Notice(`Inserted “${region.title}” into ${view.file.basename}.`);
+ }
+ /** Asks for a note, most recently edited first, and adds the region's embed at its end. */
+ insertRegionElsewhere(region:Region){
+  const notes=this.app.vault.getMarkdownFiles().filter(file=>file.path!==region.notePath).sort((a,b)=>b.stat.mtime-a.stat.mtime);
+  new Picker(this.app,notes,file=>file.path.replace(/\.md$/,''),file=>this.run(async()=>{
+   await this.app.vault.process(file,text=>appendEmbed(text,this.embedText(region,file.path)));
+   new Notice(`Added “${region.title}” to the end of ${file.basename}.`);
+  }),`Add “${region.title}” to the end of…`).open();
  }
  /** Writes an embed on its own line at the cursor, and leaves the cursor after it. */
  private placeEmbed(editor:Editor,embed:string){

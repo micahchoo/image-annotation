@@ -28,6 +28,36 @@ export function articleImages(text: string, articlePath: string): ImageCandidate
  for(const m of text.matchAll(IMG_TAG))add(m[1].replace(/&amp;/g,'&'),'Image',m.index);
  return result.sort((a,b)=>(a.articleLine??0)-(b.articleLine??0));
 }
+const MEDIA='Image Annotation/Media';
+/** Characters a snapshot name keeps of its source note: a long title plus the suffix must still fit a file name. */
+const STEM_LENGTH=150;
+
+async function sha256(data:ArrayBuffer){return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',data))).map(b=>b.toString(16).padStart(2,'0')).join('');}
+
+/** `<source note> - image - b2df.jpg`: readable, and the name leads back to the note. The note's absence reads "Web image". */
+export function snapshotName(articlePath:string|undefined,hash:string,extension:string,length=4):string {
+ const stem=(articlePath?articlePath.split('/').pop()!.replace(/\.md$/i,''):'Web image').slice(0,STEM_LENGTH).trim();
+ return `${stem} - image - ${hash.slice(0,length)}.${extension}`;
+}
+
+/** A snapshot already holding these bytes: one named with the whole hash (before 0.2), or one whose short hash agrees and whose bytes match. */
+async function sameSnapshot(app:App,hash:string,extension:string):Promise<TFile|undefined> {
+ const old=app.vault.getAbstractFileByPath(`${MEDIA}/${hash}.${extension}`);
+ if(old instanceof TFile)return old;
+ const short=new RegExp(` - image - ([0-9a-f]{4,64})\\.${extension}$`);
+ for(const file of app.vault.getFiles()){
+  const match=file.path.startsWith(`${MEDIA}/`)?short.exec(file.name):null;
+  if(match&&hash.startsWith(match[1])&&await sha256(await app.vault.readBinary(file))===hash)return file;
+ }
+ return undefined;
+}
+
+/** The shortest hash that names no other file: four characters, then eight, then all of it. */
+function freeSnapshotPath(app:App,articlePath:string|undefined,hash:string,extension:string):string {
+ for(const length of [4,8,64]){const path=`${MEDIA}/${snapshotName(articlePath,hash,extension,length)}`;if(!app.vault.getAbstractFileByPath(path))return path;}
+ throw new Error('A different file already holds this snapshot’s name.');
+}
+
 async function dimensions(url:string):Promise<{width:number;height:number}> {
  return new Promise((resolve,reject)=>{ const img=new Image();const timer=window.setTimeout(()=>{img.src='';reject(new Error('Image took too long to load.'));},20000);img.onload=()=>{window.clearTimeout(timer);resolve({width:img.naturalWidth,height:img.naturalHeight});};img.onerror=()=>{window.clearTimeout(timer);reject(new Error('This image could not be opened.'));};img.src=url; });
 }
@@ -52,12 +82,10 @@ export async function prepareImage(app:App,candidate:ImageCandidate):Promise<Med
   const mime=(response.headers['content-type']??'').split(';')[0].trim();
   const extension=({'image/png':'png','image/jpeg':'jpg','image/webp':'webp','image/gif':'gif','image/bmp':'bmp','image/avif':'avif'} as Record<string,string>)[mime];
   if(!extension)throw new Error('Remote snapshots support PNG, JPEG, WebP, GIF, BMP, and AVIF images.');
-  // Include content bytes in the identity: changed remote files become new snapshots.
-  const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',response.arrayBuffer))).map(b=>b.toString(16).padStart(2,'0')).join('');
-  await ensureFolder(app,'Image Annotation/Media');
-  const path=`Image Annotation/Media/${hash}.${extension}`;
-  const existing=app.vault.getAbstractFileByPath(path);
-  file=existing instanceof TFile?existing:await app.vault.createBinary(path,response.arrayBuffer);
+  // Content is the identity: the same picture from two notes is one snapshot, a changed one is new.
+  const hash=await sha256(response.arrayBuffer);
+  await ensureFolder(app,MEDIA);
+  file=await sameSnapshot(app,hash,extension)??await app.vault.createBinary(freeSnapshotPath(app,candidate.articlePath,hash,extension),response.arrayBuffer);
  } else {
   const path=candidate.value.split(/[?#]/)[0];
   const resolved=app.metadataCache.getFirstLinkpathDest(path,candidate.articlePath??'')??app.vault.getAbstractFileByPath(normalizePath(path));

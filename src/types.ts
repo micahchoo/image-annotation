@@ -27,6 +27,8 @@ export interface RegionEditorOptions {
  onOpenArticle?: () => void;
  onDuplicate?(region: Region): Promise<Region>;
  onInsert?(region: Region): void;
+ /** Asks for a note, and adds the region at its end. */
+ onInsertElsewhere?(region: Region): void;
  /** The name of the note an insert would go into, or undefined when no note is open. */
  insertTarget?(): string | undefined;
  /** What a region dragged from the list drops into a note as. */

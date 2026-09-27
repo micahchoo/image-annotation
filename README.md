@@ -24,8 +24,8 @@ The original image stays unchanged.
 5. Write about the region.
 
 To use the region in your writing, select **Insert in <note>** in the region list.
-The embed goes into the note you last wrote in. You can also drag the region from the list into a note,
-or type `![[` and the region's name.
+The embed goes into the note you last wrote in. To choose another note, select **Insert in…**;
+the embed goes at its end. You can also drag the region into a note, or type `![[` and the region's name.
 
 For an irregular outline, press P or select the polygon tool.
 Click points around the detail. To finish, click the first point, double-click, or press Enter.

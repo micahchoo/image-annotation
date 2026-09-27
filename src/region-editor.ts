@@ -249,6 +249,13 @@ export function mountRegionEditor(container: HTMLElement, options: RegionEditorO
       on(insert, 'click', () => options.onInsert?.(region));
       actions.append(insert);
     }
+    if (options.onInsertElsewhere) {
+      const elsewhere = element('button', 'region-editor__insert-elsewhere');
+      elsewhere.type = 'button'; elsewhere.textContent = 'Insert in…';
+      setTooltip(elsewhere, 'Choose a note, and add the region at its end');
+      on(elsewhere, 'click', () => options.onInsertElsewhere?.(region));
+      actions.append(elsewhere);
+    }
     details.append(notes, actions);
   };
   const renderAll = () => {
@@ -361,6 +368,7 @@ export function mountRegionEditor(container: HTMLElement, options: RegionEditorO
     if (options.onUpdate) menu.addItem((item) => item.setTitle('Rename').setIcon('pencil').onClick(() => rename(region)));
     if (options.onDuplicate) menu.addItem((item) => item.setTitle('Duplicate').setIcon('copy').onClick(() => void duplicate(region)));
     menu.addItem((item) => item.setTitle('Open region note').setIcon('file-text').onClick(() => options.onOpenNote(region)));
+    if (options.onInsertElsewhere) menu.addItem((item) => item.setTitle('Insert in note…').setIcon('file-input').onClick(() => options.onInsertElsewhere?.(region)));
     if (options.onUpdate) menu.addItem((item) => item.setTitle('Redraw shape').setIcon('square-dashed').onClick(() => redraw(region)));
     if (options.onOpenArticle) menu.addItem((item) => item.setTitle('Open source note').setIcon('file-text').onClick(() => options.onOpenArticle?.()));
     if (options.onDelete) {

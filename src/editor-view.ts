@@ -90,6 +90,7 @@ export class ImageEditorView extends ItemView {
       onDelete: (region) => this.plugin.deleteRegion(region),
       onDuplicate: async (region) => { const copy = await store.duplicate(region.id); this.plugin.regionsChanged(copy.notePath); return copy; },
       onInsert: (region) => this.plugin.run(() => this.plugin.insertRegion(region)),
+      onInsertElsewhere: (region) => this.plugin.insertRegionElsewhere(region),
       insertTarget: () => this.plugin.insertTarget(),
       dragText: (region) => this.plugin.embedText(region),
       renderDetails: (region, el) => this.renderDetails(region, el),

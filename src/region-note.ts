@@ -103,3 +103,9 @@ export function excerpt(text: string, length = 160): string {
 export function embedInsertion(line: string, ch: number, embed: string): { ch: number; text: string } {
   return line.trim() ? { ch: line.length, text: `\n${embed}` } : { ch, text: embed };
 }
+
+/** A note with an embed added at its end, after one blank line. */
+export function appendEmbed(text: string, embed: string): string {
+  const body = text.trimEnd();
+  return body ? `${body}\n\n${embed}\n` : `${embed}\n`;
+}

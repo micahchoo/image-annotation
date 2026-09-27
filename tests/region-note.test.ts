@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { embedInsertion, excerpt, formatShape, freeName, newRegionNote, parseShape, readRegion } from '../src/region-note';
+import { appendEmbed, embedInsertion, excerpt, formatShape, freeName, newRegionNote, parseShape, readRegion } from '../src/region-note';
 
 describe('the shape property', () => {
   it('writes a rectangle and a polygon so a person can read them, and reads them back', () => {
@@ -108,5 +108,16 @@ describe('where an inserted embed goes', () => {
 
   it('on a new line after the cursor’s line, when that line has text', () => {
     expect(embedInsertion('Start.', 0, '![[Eyes]]')).toEqual({ ch: 6, text: '\n![[Eyes]]' });
+  });
+});
+
+describe('an embed added at the end of a note', () => {
+  it('follows the last line after a blank line', () => {
+    expect(appendEmbed('Some writing.\n', '![[Eyes]]')).toBe('Some writing.\n\n![[Eyes]]\n');
+    expect(appendEmbed('Some writing.\n\n\n', '![[Eyes]]')).toBe('Some writing.\n\n![[Eyes]]\n');
+  });
+
+  it('is the whole note when the note is empty', () => {
+    expect(appendEmbed('', '![[Eyes]]')).toBe('![[Eyes]]\n');
   });
 });

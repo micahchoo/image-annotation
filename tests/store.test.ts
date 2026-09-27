@@ -151,6 +151,12 @@ describe('finding the source note when the editor was not opened from it', () =>
     expect(store.sourceNoteOf('Media/pic.jpg')).toEqual({ known: 'Essay.md' });
   });
 
+  it('knows it from a snapshot’s name, which starts with its source note', async () => {
+    const fake = fakeApp({ 'Clippings/Essay.md': 'The web image is embedded by its address.' }, ['Image Annotation/Media/Essay - image - b2df.jpg']);
+    const store = new RegionStore(fake.app as never, () => 'Regions'); await store.load();
+    expect(store.sourceNoteOf('Image Annotation/Media/Essay - image - b2df.jpg')).toEqual({ known: 'Clippings/Essay.md' });
+  });
+
   it('lists the notes when several embed the image, for the owner to choose', async () => {
     const fake = fakeApp({ 'Essay.md': '![[pic.jpg]]', 'Other.md': '![[pic.jpg]]' });
     fake.app.metadataCache.resolvedLinks = { 'Essay.md': { 'Media/pic.jpg': 1 }, 'Other.md': { 'Media/pic.jpg': 1 } };

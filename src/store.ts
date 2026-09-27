@@ -1,6 +1,7 @@
 import type { App, TAbstractFile, TFile } from 'obsidian';
 import type { BrokenRegion, Geometry, ImageRef, PathSnapshot, Region } from './types';
 import { ensureFolder } from './folders';
+import { snapshotSourceName } from './image-paths';
 import { freeName, newRegionNote, readRegion, setShape } from './region-note';
 
 /** The plugin's folder, and the index inside it that Image Graph reads. Neither name may change. */
@@ -131,13 +132,16 @@ export class RegionStore {
 
   /**
    * The note an image came from, when the editor was not opened from it. Another region of the
-   * same image knows it, or exactly one note embeds the image in its text. A region note or an
+   * same image knows it, a snapshot's name starts with it, or exactly one note embeds the image in its text. A region note or an
    * Image Graph note links the image only in a property, so neither counts. When several notes
    * embed it, only the owner knows which one it came from: `choose` lists them.
    */
   sourceNoteOf(imagePath: string): { known?: string; choose?: string[] } {
     const known = this.regionsForImage(imagePath).find((region) => region.source.articlePath)?.source.articlePath;
     if (known) return { known };
+    const named = snapshotSourceName(imagePath);
+    const fromName = named === undefined ? undefined : this.app.metadataCache.getFirstLinkpathDest(named, imagePath)?.path;
+    if (fromName) return { known: fromName };
     const embedding = Object.entries(this.app.metadataCache.resolvedLinks)
       .filter(([from, links]) => links[imagePath] && this.embeds(from, imagePath))
       .map(([from]) => from);

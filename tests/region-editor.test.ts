@@ -38,6 +38,7 @@ function mount(regions: Region[] = [], extra: Partial<RegionEditorOptions> = {})
     onUpdate: vi.fn(async (r: Region, geometry: Geometry, title: string) => ({ ...r, geometry, title })),
     onDelete: vi.fn(async () => true),
     onDuplicate: vi.fn(async (r: Region) => region('copy', `${r.title} 1`, r.geometry)),
+    onInsertElsewhere: vi.fn(),
     renderDetails: vi.fn((r: Region, el: HTMLElement) => { el.textContent = `details of ${r.title}`; }),
     ...extra,
   };
@@ -171,7 +172,7 @@ describe('the region list', () => {
   it('offers the region’s actions on right-click, with delete last', () => {
     mount([region('a', 'Eyes')], { onOpenArticle: vi.fn() });
     items()[0].dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
-    expect(menus.at(-1)!.titles).toEqual(['Rename', 'Duplicate', 'Open region note', 'Redraw shape', 'Open source note', 'Delete region']);
+    expect(menus.at(-1)!.titles).toEqual(['Rename', 'Duplicate', 'Open region note', 'Insert in note…', 'Redraw shape', 'Open source note', 'Delete region']);
   });
 
   it('offers the same menu on the shape in the image', () => {
@@ -201,6 +202,14 @@ describe('putting a region into writing', () => {
     expect(insert.textContent).toBe('Insert in Essay');
     insert.click();
     expect(options.onInsert).toHaveBeenCalledWith(expect.objectContaining({ id: 'a' }));
+  });
+
+  it('always offers to insert into a note chosen from a list', () => {
+    mount([region('a', 'Eyes')], { selectedId: 'a', insertTarget: () => undefined, onInsert: vi.fn(), onInsertElsewhere: vi.fn() });
+    const other = q<HTMLButtonElement>('.region-editor__insert-elsewhere');
+    expect(other.textContent).toBe('Insert in…');
+    other.click();
+    expect(options.onInsertElsewhere).toHaveBeenCalledWith(expect.objectContaining({ id: 'a' }));
   });
 
   it('has no insert button when no note is open', () => {

@@ -14,9 +14,10 @@ Obsidian updates links in both cases, as it does for any note.
 Embed the region note: `![[Eyes]]`. The embed shows the crop and your text.
 A plain link, `[[Eyes]]`, shows the crop when you hover over it.
 
-There are four ways to add the embed:
+There are five ways to add the embed:
 
 - In the editor, select the region, then select **Insert in <note>**. The embed goes on a new line at the cursor of the note you last wrote in.
+- Select **Insert in…**, or right-click the region and select **Insert in note…**, then choose any note. The embed goes at the end of that note.
 - Drag the region's name from the editor's list into a note.
 - Run **Image Annotation: Insert image region** in a note and choose the region.
 - Type `![[` and the region's name.
@@ -34,12 +35,13 @@ The `source` property links to the note the image came from. The plugin fills it
 
 1. From the note you right-clicked the image in.
 2. From another region of the same image.
-3. From the one note that embeds the image in its text.
+3. From a web image's local copy, whose name starts with its source note.
+4. From the one note that embeds the image in its text.
 
 When several notes embed the image, the plugin asks which one it came from, once per editor tab.
 When it cannot tell, `source` stays empty. Fill it in yourself; the property field suggests notes.
 
-A web image is an exception. The note embeds the web address, not the local copy, so rule 3 cannot find it.
+Local copies saved before version 0.2 are named with a hash, so rule 3 cannot read them.
 
 ## Edit a region
 
@@ -86,11 +88,13 @@ The plugin also uses this folder:
 ```text
 Image Annotation/
   index.json   a copy of the regions, for Image Graph
-  Media/       local copies of web images
+  Media/       local copies of web images, named "<source note> - image - b2df.jpg"
 ```
 
 The region notes are the record. The plugin rewrites `index.json` from them, so you do not need to keep it.
 Each region is its own file, so sync merges changes to different regions without conflict.
+
+A web image saved from two notes is one local copy: the plugin compares the image's content, not its name.
 
 A copy of a region note made with **Make a copy** becomes a separate region with its own `region_id`.
 
