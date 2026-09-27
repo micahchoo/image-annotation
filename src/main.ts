@@ -1,4 +1,4 @@
-import { App, Component, FuzzySuggestModal, MarkdownRenderChild, MarkdownRenderer, Menu, Modal, Notice, Plugin, TFile, type TAbstractFile } from 'obsidian';
+import { AbstractInputSuggest, App, ButtonComponent, Component, FuzzySuggestModal, MarkdownRenderChild, MarkdownRenderer, Menu, Modal, normalizePath, Notice, Plugin, Scope, Setting, setIcon, setTooltip, TFile, type TAbstractFile } from 'obsidian';
 import type { Connection, MediaSource, PassageTarget, PluginHost, Region, RegionEditorHandle } from './types';
 import { INDEX_PATH, ROOT, RegionStore } from './store';
 import { mountRegionEditor } from './region-editor';
@@ -8,6 +8,8 @@ import { anchorPassage } from './passage';
 import { insertAfterBlock, listReferenceOccurrences, listReferences, removeReferences, replaceReferenceMode } from './writing';
 import type { ReferenceSection } from './writing';
 import { noteText, transformNote } from './note-writer';
+import { chooseNote, suggestNotes } from './note-choice';
+import { makeMovable } from './modal-drag';
 import { scanMediaCleanup, trashUnusedMedia, type MediaCleanupOptions } from './media-cleanup';
 
 const message=(error:unknown)=>error instanceof Error?error.message:String(error);
@@ -26,6 +28,8 @@ export default class ImageAnnotationPlugin extends Plugin implements PluginHost 
  private modals=new Set<Modal>();
  private imageMenus=new WeakMap<Menu,ImageCandidate>();
  private refreshTimer:number|undefined;
+ /** Where the owner last dragged the editor, so the next one opens there. */
+ editorOffset={x:0,y:0};
  async onload(){
   this.store=new RegionStore(this.app);
   try{await this.store.load();this.store.takeChanges();}catch(e){new Notice(`Image Annotation: ${message(e)}`,10000);}
@@ -169,7 +173,7 @@ export default class ImageAnnotationPlugin extends Plugin implements PluginHost 
   const choices=[{label:'Select a new region from an image',action:()=>this.chooseImage(target)},{label:'Attach an existing region',action:()=>this.chooseRegion(target)}];
   new Picker(this.app,choices,c=>c.label,c=>c.action(),'Attach an image region').open();
  }
- attach(region:Region,target?:TargetFactory){this.track(new AttachModal(this,region,target));}
+ attach(region:Region,target?:TargetFactory,done?:()=>void){this.track(new AttachModal(this,region,target,done));}
  async removeNoteReferences(ids:Set<string>):Promise<void>{
   for(const file of this.app.vault.getMarkdownFiles()){
    if(!listReferences(await noteText(this.app,file)).some(reference=>ids.has(reference.connectionId)))continue;
@@ -224,53 +228,133 @@ export default class ImageAnnotationPlugin extends Plugin implements PluginHost 
 class ImageModal extends Modal {
  private handle?:RegionEditorHandle;
  private component=new Component();
- constructor(private plugin:ImageAnnotationPlugin,private source:MediaSource,private target?:TargetFactory,private selectedId?:string){super(plugin.app);}
+ private details?:Component;
+ constructor(private plugin:ImageAnnotationPlugin,private source:MediaSource,private target?:TargetFactory,private selectedId?:string){
+  super(plugin.app);
+  // The modal's own Escape handler closes it before the editor sees the key. Escape discards a
+  // drawing first; only an Escape with nothing to discard closes the editor.
+  this.scope=new Scope(this.app.scope);
+  this.scope.register([],'Escape',event=>{if(!event.defaultPrevented&&!this.handle?.cancel())this.close();return false;});
+ }
  onOpen(){
-  this.modalEl.addClass('ia-image-modal');this.setTitle('Annotate image');this.component.load();
-  const cleanupLabel=this.contentEl.createEl('label');const cleanup=cleanupLabel.createEl('input',{type:'checkbox'});cleanupLabel.appendText(' When deleting a region, remove its previews from notes. Keep captions.');
-  const canvas=this.contentEl.createDiv({cls:'ia-editor-host'});const attached=this.contentEl.createDiv({cls:'ia-attached'});
-  this.handle=mountRegionEditor(canvas,{source:this.source,imageUrl:this.plugin.resourceUrl(this.source),regions:this.plugin.store.regionsForImage(this.source.path),selectedId:this.selectedId,
-   onCreate:async(geometry,title)=>{const region=await this.plugin.store.createRegion(this.source,geometry,title);this.plugin.changed();new Notice('Region saved. Attach it to a note to add a caption.');return region;},
-   onSelect:region=>{attached.empty();attached.createEl('h3',{text:`Notes attached to “${region.title}”`});const connections=this.plugin.getConnections(region.id);if(!connections.length)attached.createEl('p',{text:'No notes attached. Attach this region to a note to add a caption.'});for(const connection of connections){const row=attached.createDiv({cls:'ia-attached-row'});const link=row.createEl('button',{text:connection.notePath+(connection.blockId?' · paragraph':'')});link.onclick=()=>this.plugin.run(()=>this.plugin.openTarget(connection));const body=row.createDiv();this.plugin.run(async()=>{await MarkdownRenderer.render(this.app,await this.plugin.readCaption(connection),body,connection.captionPath,this.component);});const edit=row.createEl('button',{text:'Edit caption'});edit.onclick=()=>this.plugin.editCaption(connection);}},
-   onAttach:region=>this.plugin.attach(region,this.target),
+  this.modalEl.addClass('ia-image-modal');this.setTitle(this.title());this.component.load();
+  makeMovable(this,this.plugin.editorOffset,offset=>this.plugin.editorOffset=offset);
+  this.handle=mountRegionEditor(this.contentEl,{source:this.source,imageUrl:this.plugin.resourceUrl(this.source),regions:this.plugin.store.regionsForImage(this.source.path),selectedId:this.selectedId,
+   onCreate:async(geometry,title)=>{const region=await this.plugin.store.createRegion(this.source,geometry,title);this.plugin.changed();return region;},
+   onAttach:region=>this.plugin.attach(region,this.target,()=>this.handle?.refresh()),
    onUpdate:async(region,geometry,title)=>{const updated=await this.plugin.store.updateRegion(region.id,geometry,title);this.plugin.changed();return updated;},
-   onDelete:async(region)=>{await this.plugin.store.load();const ids=new Set(this.plugin.getConnections(region.id).map(connection=>connection.id));await this.plugin.store.removeRegion(region.id);attached.empty();this.plugin.changed();if(cleanup.checked){try{await this.plugin.removeNoteReferences(ids);}catch(e){new Notice(`Region removed, but some previews remain: ${message(e)}. Run Remove unavailable references to retry.`,10000);return;}}new Notice('Region removed. Caption notes were kept.');},
+   onDelete:region=>this.deleteRegion(region),
+   renderDetails:(region,el)=>this.renderNotes(region,el),
    onOpenArticle:()=>this.plugin.run(()=>this.plugin.openArticle({source:this.source} as Region))
   });
+ }
+ /** The note the image came from says more than a snapshot's hash name. */
+ private title(){
+  const name=(path:string)=>path.split('/').pop()!.replace(/\.md$/,'');
+  if(this.source.articlePath)return `Image in ${name(this.source.articlePath)}`;
+  return this.source.path.startsWith(`${ROOT}/`)?'Annotate image':name(this.source.path);
+ }
+ /** The notes a region is attached to, each with its caption, inside the region's row. */
+ private renderNotes(region:Region,el:HTMLElement){
+  if(this.details)this.component.removeChild(this.details);
+  this.details=this.component.addChild(new Component());
+  const connections=this.plugin.getConnections(region.id);
+  if(!connections.length){el.createEl('p',{cls:'ia-note-empty',text:'Not attached to a note yet.'});return;}
+  for(const connection of connections){
+   const row=el.createDiv({cls:'ia-note'});
+   const head=row.createDiv({cls:'ia-note-head'});
+   const name=connection.notePath.split('/').pop()?.replace(/\.md$/,'')??connection.notePath;
+   const link=head.createEl('a',{cls:'internal-link',text:connection.blockId?`${name} › paragraph`:name,href:'#'});
+   link.onclick=event=>{event.preventDefault();this.plugin.run(()=>this.plugin.openTarget(connection));};
+   const edit=head.createEl('button',{cls:'clickable-icon',attr:{'aria-label':'Edit caption'}});setIcon(edit,'pencil');setTooltip(edit,'Edit caption');
+   edit.onclick=()=>this.plugin.editCaption(connection);
+   const body=row.createDiv({cls:'ia-note-caption'});const details=this.details;
+   this.plugin.run(async()=>{await MarkdownRenderer.render(this.app,await this.plugin.readCaption(connection),body,connection.captionPath,details);});
+  }
+ }
+ private async deleteRegion(region:Region):Promise<boolean>{
+  const answer=await new Promise<{removePreviews:boolean}|undefined>(resolve=>this.plugin.track(new DeleteRegionModal(this.plugin,region,this.plugin.getConnections(region.id).length,resolve)));
+  if(!answer)return false;
+  await this.plugin.store.load();const ids=new Set(this.plugin.getConnections(region.id).map(connection=>connection.id));
+  await this.plugin.store.removeRegion(region.id);this.plugin.changed();
+  if(answer.removePreviews){try{await this.plugin.removeNoteReferences(ids);}catch(e){new Notice(`Region deleted, but some previews remain: ${message(e)}. Run Remove unavailable references to retry.`,10000);}}
+  return true;
  }
  onClose(){this.handle?.destroy();this.component.unload();this.contentEl.empty();this.plugin.untrack(this);}
 }
 
-class AttachModal extends Modal {
- private selected?:TFile;
- constructor(private plugin:ImageAnnotationPlugin,private region:Region,private target?:TargetFactory){super(plugin.app);}
+class DeleteRegionModal extends Modal {
+ private answered=false;
+ constructor(private plugin:ImageAnnotationPlugin,private region:Region,private notes:number,private resolve:(answer:{removePreviews:boolean}|undefined)=>void){super(plugin.app);}
  onOpen(){
-  this.setTitle(`Attach “${this.region.title}” to a note`);this.contentEl.addClass('ia-attach');
-  const destination=this.contentEl.createEl('p',{text:this.target?'Destination: your selected paragraph':'Choose a note or enter a title to create one.'});
-  if(!this.target){
-   const choose=this.contentEl.createEl('button',{text:'Choose an existing note'});choose.onclick=()=>new Picker(this.app,this.app.vault.getMarkdownFiles().filter(f=>!f.path.startsWith('Image Annotation/Captions/')),f=>f.path,f=>{this.selected=f;destination.setText(`Destination: ${f.path}`);},'Choose a note').open();
-  }
-  const title=this.contentEl.createEl('input',{type:'text',placeholder:'New note title'});title.setAttribute('aria-label','New note title');if(this.target)title.hidden=true;
-  const label=this.contentEl.createEl('label',{text:'Caption'});
-  const caption=this.contentEl.createEl('textarea',{placeholder:'Describe the image region. Markdown and note links work here.'});caption.rows=5;caption.id=`ia-caption-${crypto.randomUUID()}`;label.htmlFor=caption.id;
-  const modeLabel=this.contentEl.createEl('label',{text:'Display '});const mode=modeLabel.createEl('select');mode.createEl('option',{text:'Image and caption',value:'inline'});mode.createEl('option',{text:'Collapsed preview',value:'compact'});
+  this.setTitle(`Delete “${this.region.title}”?`);
+  this.contentEl.createEl('p',{text:this.notes?`It is attached to ${this.notes===1?'1 note':`${this.notes} notes`}. Those attachments are deleted too. Caption files stay in your vault.`:'Caption files stay in your vault.'});
+  let removePreviews=false;
+  if(this.notes)new Setting(this.contentEl).setName('Also remove its previews from notes').setDesc('Your writing and the caption links stay.').addToggle(toggle=>toggle.setValue(false).onChange(value=>removePreviews=value));
+  const buttons=this.contentEl.createDiv({cls:'modal-button-container'});
+  new ButtonComponent(buttons).setButtonText('Cancel').onClick(()=>this.close());
+  new ButtonComponent(buttons).setButtonText('Delete').setClass('mod-warning').onClick(()=>{this.answered=true;this.resolve({removePreviews});this.close();});
+ }
+ onClose(){if(!this.answered)this.resolve(undefined);this.contentEl.empty();this.plugin.untrack(this);}
+}
+
+type NoteSuggestion=ReturnType<typeof suggestNotes>[number];
+/** Finds a note as the quick switcher does, and offers to create one when nothing matches. */
+class NoteSuggest extends AbstractInputSuggest<NoteSuggestion> {
+ constructor(app:App,private input:HTMLInputElement,private paths:()=>string[]){super(app,input);}
+ getSuggestions(query:string){return suggestNotes(this.paths(),query);}
+ renderSuggestion(suggestion:NoteSuggestion,el:HTMLElement){
+  if(suggestion.kind==='new'){el.addClass('ia-suggest-new');el.setText(`Create “${suggestion.name}”`);return;}
+  el.createDiv({text:suggestion.path.split('/').pop()!.replace(/\.md$/,'')});
+  if(suggestion.path.includes('/'))el.createEl('small',{cls:'ia-suggest-path',text:suggestion.path});
+ }
+ selectSuggestion(suggestion:NoteSuggestion){
+  this.setValue(suggestion.kind==='new'?suggestion.name:suggestion.path.replace(/\.md$/,''));
+  this.input.dispatchEvent(new Event('input'));this.close();
+ }
+}
+
+class AttachModal extends Modal {
+ constructor(private plugin:ImageAnnotationPlugin,private region:Region,private target?:TargetFactory,private done?:()=>void){super(plugin.app);}
+ onOpen(){
+  this.setTitle(`Attach “${this.region.title}” to a note`);this.modalEl.addClass('ia-attach-modal');
+  const paths=()=>this.app.vault.getMarkdownFiles().map(file=>file.path).filter(path=>!path.startsWith(`${ROOT}/Captions/`));
+  let note:HTMLInputElement|undefined;
+  const where=new Setting(this.contentEl).setName('Note');
+  if(this.target)where.setDesc('The paragraph you selected.');
+  else where.setDesc('Type to find a note. Type a new name to create a note.').addSearch(search=>{search.setPlaceholder('Find or create a note');note=search.inputEl;new NoteSuggest(this.app,search.inputEl,paths);});
+  let caption!:HTMLTextAreaElement;
+  new Setting(this.contentEl).setName('Caption').setDesc('What does this region show? Markdown and note links work here.').setClass('ia-attach-caption').addTextArea(area=>{area.setPlaceholder('Describe the region.');area.inputEl.rows=5;caption=area.inputEl;});
+  let mode:'inline'|'compact'='inline';
+  new Setting(this.contentEl).setName('Show as').addDropdown(dropdown=>dropdown.addOption('inline','Image and caption').addOption('compact','Collapsed preview').setValue(mode).onChange(value=>mode=value==='compact'?'compact':'inline'));
   const error=this.contentEl.createEl('p',{cls:'ia-error'});error.setAttribute('role','alert');
-  const save=this.contentEl.createEl('button',{text:'Attach to note',cls:'mod-cta'});
-  save.onclick=()=>{save.disabled=true;void(async()=>{
+  const buttons=this.contentEl.createDiv({cls:'modal-button-container'});
+  new ButtonComponent(buttons).setButtonText('Cancel').onClick(()=>this.close());
+  const save=new ButtonComponent(buttons).setButtonText('Attach').setCta();
+  const submit=()=>{if(save.buttonEl.disabled)return;save.setDisabled(true);error.setText('');void(async()=>{
    if(!caption.value.trim())throw new Error('Write a caption.');
    let passage:PassageTarget;
    if(this.target)passage=this.target();
-   else if(this.selected)passage={notePath:this.selected.path};
    else {
-    const name=title.value.trim().replace(/[\\/:*?"<>|#[\]]/g,'-');if(!name)throw new Error('Choose a note or enter a new note title.');
-    const path=`${name}.md`;if(this.app.vault.getAbstractFileByPath(path))throw new Error('That note exists. Choose it using the existing-note button.');
-    const created=await this.app.vault.create(path,`# ${name}\n\n`);this.selected=created;passage={notePath:created.path};
+    const choice=chooseNote(paths(),note?.value??'');
+    if(choice.kind==='empty')throw new Error('Choose a note, or type a name for a new note.');
+    if(choice.kind==='ambiguous')throw new Error('Several notes have that name. Choose one from the list.');
+    if(choice.kind==='existing')passage={notePath:choice.path};
+    else {
+     const parent=this.app.fileManager.getNewFileParent(this.region.source.articlePath??'');
+     const path=normalizePath(parent.isRoot()?`${choice.name}.md`:`${parent.path}/${choice.name}.md`);
+     const existing=this.app.vault.getAbstractFileByPath(path);
+     passage={notePath:existing instanceof TFile?existing.path:(await this.app.vault.create(path,`# ${choice.name}\n\n`)).path};
+    }
    }
    const connection=await this.plugin.store.connect(this.region.id,passage,caption.value.trim());
-   this.plugin.changed();
-   try{await this.plugin.insertReference(connection,mode.value as 'inline'|'compact');}catch(e){new Notice(`Caption saved, but the preview could not be added: ${message(e)}`,10000);this.close();return;}
-   new Notice('Image region attached to note.');this.close();await this.plugin.openTarget(connection);
-  })().catch(e=>{error.setText(message(e));save.disabled=false;});};
+   this.plugin.changed();this.done?.();
+   try{await this.plugin.insertReference(connection,mode);}catch(e){new Notice(`Caption saved, but the preview could not be added: ${message(e)}`,10000);this.close();return;}
+   new Notice('Region attached.');this.close();await this.plugin.openTarget(connection);
+  })().catch(e=>{error.setText(message(e));save.setDisabled(false);});};
+  save.onClick(submit);
+  this.scope.register(['Mod'],'Enter',()=>{submit();return false;});
+  window.setTimeout(()=>(note??caption).focus(),0);
  }
  onClose(){this.contentEl.empty();this.plugin.untrack(this);}
 }

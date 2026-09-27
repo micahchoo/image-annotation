@@ -26,17 +26,17 @@ The original image stays unchanged.
 ## Annotate your first image
 
 1. Right-click an image and select **Annotate image**.
-2. Select **Draw rectangle** and drag over the detail you want.
-3. Enter a region title and select **Save region**.
-4. Select **Attach to note**.
-5. Choose an existing note, or enter a new note title.
-6. Write a caption and select **Attach to note**.
+2. Drag over the detail you want.
+3. Type a name for the region and press Enter.
+4. In the region list, select **Attach to note…**.
+5. Type the name of a note. A name that no note has creates a new note.
+6. Write a caption and select **Attach**.
 
 Your note now contains the image region and its caption.
 Select **Open region** on the preview to return to the full image.
 
-For an irregular outline, use **Draw polygon**.
-Select points around the detail, then select **Finish polygon** before saving.
+For an irregular outline, press P or select the polygon tool.
+Click points around the detail. To finish, click the first point, double-click, or press Enter.
 
 ## Start from your writing
 
@@ -50,7 +50,8 @@ For lists, tables, headings, or code blocks, attach to the whole note instead.
 ## Return to an annotation
 
 Run **Image Annotation: Browse image regions** to find a saved region.
-Select **Edit region** to rename or redraw it.
+Drag the region or its handles to change its shape. The change saves when you release the pointer.
+Right-click the region to rename it, redraw it, or delete it.
 Its note attachments remain connected.
 
 Select **Edit caption** on a preview to change the caption in its Markdown file.

@@ -1,7 +1,21 @@
+import { Menu, setIcon, setTooltip } from 'obsidian';
 import type { Geometry, Point, Region, RegionEditorHandle, RegionEditorOptions } from './types';
-import { geometryIsUsable, geometryToSvgPoints, normalizePoint, normalizePolygon, normalizeRect } from './geometry';
+import { dragHandle, geometryIsUsable, geometryToSvgPoints, handlePoints, normalizePoint, normalizePolygon, normalizeRect, translateGeometry } from './geometry';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
+/** Screen pixels. A click this close to the first or last polygon point finishes the polygon. */
+const CLOSE_REACH = 8;
+/** Screen pixels a pointer must travel before a press on a shape becomes a move. */
+const DRAG_THRESHOLD = 3;
+/** The viewport's largest height. Keep equal to `.region-editor__viewport` max-height in styles.css. */
+const VIEWPORT_HEIGHT = '68vh';
+
+type Mode = 'select' | 'rect' | 'polygon';
+const HINTS: Record<Mode, string> = {
+  select: 'Select a region to change it. Drag the region or its handles to adjust it.',
+  rect: 'Drag on the image to draw a rectangle.',
+  polygon: 'Click to place points. To finish, click the first point, double-click, or press Enter.',
+};
 
 function element<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string): HTMLElementTagNameMap[K] {
   const node = createEl(tag);
@@ -13,51 +27,55 @@ function svgElement<K extends keyof SVGElementTagNameMap>(tag: K): SVGElementTag
   return document.createElementNS(SVG_NS, tag);
 }
 
+function iconButton(icon: string, label: string, className: string): HTMLButtonElement {
+  const button = element('button', `clickable-icon ${className}`);
+  button.type = 'button'; button.setAttribute('aria-label', label);
+  setIcon(button, icon); setTooltip(button, label);
+  return button;
+}
+
+function boxOf(geometry: Geometry) {
+  const points = handlePoints(geometry);
+  const x = Math.min(...points.map((p) => p.x)), y = Math.min(...points.map((p) => p.y));
+  return { x, y, width: Math.max(...points.map((p) => p.x)) - x, height: Math.max(...points.map((p) => p.y)) - y };
+}
+
+function drawShape(shape: SVGElement, geometry: Geometry) {
+  if (geometry.type === 'rect') {
+    shape.setAttribute('x', String(geometry.x)); shape.setAttribute('y', String(geometry.y));
+    shape.setAttribute('width', String(geometry.width)); shape.setAttribute('height', String(geometry.height));
+  } else shape.setAttribute('points', geometryToSvgPoints(geometry.points));
+}
+
+const isTextField = (target: EventTarget | null) => target instanceof HTMLElement && (target.matches('input, textarea, select') || target.isContentEditable);
+const failure = (what: string, error: unknown) => (error instanceof Error ? `Could not ${what}: ${error.message}` : `Could not ${what}.`);
+
 export function mountRegionEditor(container: HTMLElement, options: RegionEditorOptions): RegionEditorHandle {
   const root = element('section', 'region-editor');
-  root.setAttribute('aria-label', 'Region editor');
+  root.setAttribute('aria-label', 'Region editor'); root.tabIndex = -1;
   container.append(root);
 
+  // Toolbar: the drawing tools on the left, then the image's own controls.
   const toolbar = element('div', 'region-editor__toolbar');
-  const selectButton = element('button', 'region-editor__tool region-editor__tool--select');
-  selectButton.type = 'button'; selectButton.textContent = 'Select';
-  const replaceButton = element('button', 'region-editor__replace');
-  replaceButton.type = 'button'; replaceButton.textContent = 'Edit region'; replaceButton.disabled = true;
-  const deleteButton = element('button', 'region-editor__delete');
-  deleteButton.type = 'button'; deleteButton.textContent = 'Delete region'; deleteButton.disabled = true;
-  const rectButton = element('button', 'region-editor__tool region-editor__tool--rect');
-  rectButton.type = 'button'; rectButton.textContent = 'Draw rectangle';
-  const polygonButton = element('button', 'region-editor__tool region-editor__tool--polygon');
-  polygonButton.type = 'button'; polygonButton.textContent = 'Draw polygon';
-  const finishButton = element('button', 'region-editor__finish');
-  finishButton.type = 'button'; finishButton.textContent = 'Finish polygon'; finishButton.hidden = true;
-  const cancelButton = element('button', 'region-editor__cancel');
-  cancelButton.type = 'button'; cancelButton.textContent = 'Cancel';
-  const saveButton = element('button', 'region-editor__save');
-  saveButton.type = 'button'; saveButton.textContent = 'Save region'; saveButton.disabled = true;
-  const zoomOutButton = element('button', 'region-editor__zoom-out');
-  zoomOutButton.type = 'button'; zoomOutButton.textContent = 'Zoom out';
-  const zoomInButton = element('button', 'region-editor__zoom-in');
-  zoomInButton.type = 'button'; zoomInButton.textContent = 'Zoom in';
-  const fitButton = element('button', 'region-editor__zoom-fit');
-  fitButton.type = 'button'; fitButton.textContent = 'Fit image';
-  toolbar.append(selectButton, replaceButton, rectButton, polygonButton, finishButton, saveButton, cancelButton, deleteButton, zoomOutButton, zoomInButton, fitButton);
+  const tools = element('div', 'region-editor__group'); tools.setAttribute('role', 'group'); tools.setAttribute('aria-label', 'Tools');
+  const toolButtons: Record<Mode, HTMLButtonElement> = {
+    select: iconButton('mouse-pointer-2', 'Select (V)', 'region-editor__tool'),
+    rect: iconButton('square', 'Draw rectangle (R)', 'region-editor__tool'),
+    polygon: iconButton('pentagon', 'Draw polygon (P)', 'region-editor__tool'),
+  };
+  for (const [name, button] of Object.entries(toolButtons)) { button.dataset.tool = name; tools.append(button); }
+  const spacer = element('div', 'region-editor__spacer');
+  const sourceButton = iconButton('file-text', 'Open source note', 'region-editor__source');
+  sourceButton.dataset.action = 'source'; sourceButton.hidden = !options.onOpenArticle;
+  const zoomGroup = element('div', 'region-editor__group'); zoomGroup.setAttribute('role', 'group'); zoomGroup.setAttribute('aria-label', 'Zoom');
+  const zoomOutButton = iconButton('zoom-out', 'Zoom out (−)', 'region-editor__zoom'); zoomOutButton.dataset.action = 'zoom-out';
+  const zoomLevel = element('span', 'region-editor__zoom-level');
+  const zoomInButton = iconButton('zoom-in', 'Zoom in (+)', 'region-editor__zoom'); zoomInButton.dataset.action = 'zoom-in';
+  const fitButton = iconButton('maximize', 'Fit image (0)', 'region-editor__zoom'); fitButton.dataset.action = 'fit';
+  zoomGroup.append(zoomOutButton, zoomLevel, zoomInButton, fitButton);
+  toolbar.append(tools, spacer, sourceButton, zoomGroup);
 
-  const titleLabel = element('label', 'region-editor__title-label');
-  titleLabel.textContent = 'Region title';
-  const titleInput = element('input', 'region-editor__title');
-  titleInput.type = 'text'; titleInput.placeholder = 'Describe this region'; titleInput.autocomplete = 'off';
-  titleLabel.append(titleInput);
-
-  const sourceButton = element('button', 'region-editor__source');
-  sourceButton.type = 'button'; sourceButton.textContent = 'Open source note';
-  sourceButton.hidden = !options.onOpenArticle;
-  const attachButton = element('button', 'region-editor__attach');
-  attachButton.type = 'button'; attachButton.textContent = 'Attach to note'; attachButton.disabled = true;
-  toolbar.append(titleLabel, sourceButton, attachButton);
-
-  const status = element('div', 'region-editor__status');
-  status.setAttribute('role', 'status'); status.setAttribute('aria-live', 'polite');
+  // The image, the shapes over it, and the handles over those.
   const body = element('div', 'region-editor__body');
   const viewport = element('div', 'region-editor__viewport');
   const stage = element('div', 'region-editor__stage');
@@ -68,21 +86,42 @@ export function mountRegionEditor(container: HTMLElement, options: RegionEditorO
   svg.classList.add('region-editor__overlay'); svg.setAttribute('viewBox', '0 0 1 1');
   svg.setAttribute('preserveAspectRatio', 'none'); svg.setAttribute('role', 'img');
   svg.setAttribute('aria-label', 'Image regions');
-  stage.append(image, svg);
-  const list = element('div', 'region-editor__list');
-  list.setAttribute('role', 'listbox'); list.setAttribute('aria-label', 'Existing regions');
-  viewport.append(stage); body.append(viewport, list); root.append(toolbar, status, body);
+  const handleLayer = element('div', 'region-editor__handles');
+  stage.append(image, svg, handleLayer); viewport.append(stage);
 
-  type Mode = 'select' | 'rect' | 'polygon';
-  let mode: Mode = 'select';
+  // The region list.
+  const sidebar = element('div', 'region-editor__sidebar');
+  const heading = element('div', 'region-editor__sidebar-heading');
+  const headingText = element('span'); headingText.textContent = 'Regions';
+  const count = element('span', 'region-editor__count');
+  heading.append(headingText, count);
+  const empty = element('p', 'region-editor__empty');
+  empty.textContent = 'No regions yet. Draw one on the image.';
+  const list = element('div', 'region-editor__list');
+  list.setAttribute('role', 'listbox'); list.setAttribute('aria-label', 'Regions');
+  sidebar.append(heading, empty, list);
+  body.append(viewport, sidebar);
+
+  // What to do next, and the keys that do it.
+  const footer = element('div', 'region-editor__footer');
+  const status = element('div', 'region-editor__status');
+  status.setAttribute('role', 'status'); status.setAttribute('aria-live', 'polite');
+  const keys = element('div', 'region-editor__keys');
+  for (const [key, label] of [['V', 'select'], ['R', 'rectangle'], ['P', 'polygon'], ['Esc', 'cancel']]) {
+    const kbd = element('kbd'); kbd.textContent = key; keys.append(kbd, ` ${label} `);
+  }
+  footer.append(status, keys);
+  root.append(toolbar, body, footer);
+
   const regions = [...options.regions];
+  let mode: Mode = regions.length ? 'select' : 'rect';
   let selectedId = options.selectedId;
   let drawingStart: Point | undefined;
   let drawingShape: SVGElement | undefined;
   let polygonPoints: Point[] = [];
-  let draftGeometry: Geometry | undefined;
-  let editingRegion: Region | undefined;
-  let deleteConfirm = false;
+  let namer: HTMLElement | undefined;
+  let redrawing: Region | undefined;
+  let drag: { region: Region; handle?: number; from: Point; screen: Point; geometry: Geometry; moved: boolean } | undefined;
   let saving = false;
   let zoom = 1;
   let destroyed = false;
@@ -91,141 +130,345 @@ export function mountRegionEditor(container: HTMLElement, options: RegionEditorO
   const listen = (target: EventTarget, event: string, handler: EventListener, opts?: AddEventListenerOptions) => {
     target.addEventListener(event, handler, opts); cleanups.push(() => target.removeEventListener(event, handler, opts));
   };
+  /** For nodes rebuilt while the editor is open: they take their listeners with them. */
+  const on = (target: EventTarget, event: string, handler: EventListener) => target.addEventListener(event, handler);
   const setStatus = (message: string) => { if (!destroyed) status.textContent = message; };
-  const pointFromEvent = (event: PointerEvent | MouseEvent): Point => {
+  const hint = () => setStatus(redrawing && mode !== 'select' ? `Redraw “${redrawing.title}”. ${HINTS[mode]}` : HINTS[mode]);
+  const pointFromEvent = (event: MouseEvent): Point => {
     const bounds = svg.getBoundingClientRect();
     return normalizePoint({ x: (event.clientX - bounds.left) / bounds.width, y: (event.clientY - bounds.top) / bounds.height });
   };
-  const focusSelected = () => {
-    for (const button of list.querySelectorAll<HTMLElement>('[data-region-id]')) {
-      if (button.dataset.regionId === selectedId) { button.focus(); break; }
-    }
+  const screenDistance = (a: Point, b: Point) => {
+    const bounds = svg.getBoundingClientRect();
+    return Math.hypot((a.x - b.x) * bounds.width, (a.y - b.y) * bounds.height);
   };
-  const setSelected = (region: Region | undefined, notify: boolean) => {
+  const regionById = (id: string | undefined) => regions.find((region) => region.id === id);
+  const shapeFor = (id: string) => Array.from(svg.querySelectorAll<SVGElement>('.region-editor__region')).find((node) => node.dataset.regionId === id);
+  const itemFor = (id: string) => Array.from(list.querySelectorAll<HTMLElement>('.region-editor__item')).find((node) => node.dataset.regionId === id);
+
+  // Drawing ---------------------------------------------------------------
+
+  const closeNamer = () => { namer?.remove(); namer = undefined; };
+  const resetDrawing = () => {
+    drawingStart = undefined; polygonPoints = [];
+    drawingShape?.remove(); drawingShape = undefined; closeNamer();
+  };
+  const setMode = (next: Mode) => {
+    if (next === 'select') redrawing = undefined;
+    mode = next; resetDrawing();
+    for (const [name, button] of Object.entries(toolButtons)) {
+      button.setAttribute('aria-pressed', String(name === mode)); button.classList.toggle('is-active', name === mode);
+    }
+    root.classList.toggle('is-drawing', mode !== 'select');
+    renderHandles(); hint();
+  };
+  /** Discards a drawing in progress. False when there was none, so Escape may close the editor. */
+  const cancel = () => { if (!drawingStart && !polygonPoints.length && !namer && !redrawing) return false; cancelDrawing(); return true; };
+  const cancelDrawing = () => { const wasRedrawing = redrawing; resetDrawing(); setMode(wasRedrawing || regions.length ? 'select' : mode); setStatus('Drawing discarded.'); };
+
+  /** Asks for a name beside the finished shape. Enter saves it; Escape discards it. */
+  const askForName = (geometry: Geometry) => {
+    closeNamer();
+    const box = boxOf(geometry);
+    namer = element('div', 'region-editor__namer');
+    namer.style.left = `${box.x * 100}%`; namer.style.top = `${(box.y + box.height) * 100}%`;
+    const input = element('input'); input.type = 'text'; input.autocomplete = 'off';
+    input.placeholder = 'Name this region'; input.setAttribute('aria-label', 'Region name');
+    input.value = redrawing?.title ?? '';
+    const note = element('div', 'region-editor__namer-note');
+    note.textContent = 'Enter to save · Esc to discard';
+    namer.append(input, note); stage.append(namer);
+    on(input, 'keydown', ((event: KeyboardEvent) => {
+      if (event.key === 'Enter') { event.preventDefault(); void saveDrawing(geometry, input, note); }
+      else if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); cancelDrawing(); }
+    }) as EventListener);
+    input.focus({ preventScroll: true });
+    setStatus('Name the region, then press Enter.');
+  };
+  const saveDrawing = async (geometry: Geometry, input: HTMLInputElement, note: HTMLElement) => {
+    if (saving) return;
+    const title = input.value.trim();
+    if (!title) { note.textContent = 'Type a name, then press Enter.'; note.classList.add('is-error'); input.focus(); return; }
+    saving = true; input.disabled = true; setStatus('Saving region…');
+    try {
+      const target = redrawing;
+      const saved = target && options.onUpdate ? await options.onUpdate(target, geometry, title) : await options.onCreate(geometry, title);
+      if (destroyed) return;
+      const index = regions.findIndex((region) => region.id === saved.id);
+      if (index >= 0) regions[index] = saved; else regions.push(saved);
+      redrawing = undefined; resetDrawing(); renderAll(); setMode('select'); select(saved, 'none');
+      setStatus(target ? `Saved “${saved.title}”.` : `Saved “${saved.title}”. To give it a caption, attach it to a note.`);
+    } catch (error) { input.disabled = false; note.textContent = failure('save the region', error); note.classList.add('is-error'); }
+    finally { saving = false; }
+  };
+  const finishPolygon = () => {
+    const geometry = normalizePolygon(polygonPoints);
+    if (polygonPoints.length < 3 || !geometryIsUsable(geometry)) { setStatus('Place at least three points.'); return; }
+    drawingShape?.remove(); drawingShape = svgElement('polygon'); drawingShape.classList.add('region-editor__draft');
+    drawShape(drawingShape, geometry); svg.append(drawingShape);
+    askForName(geometry);
+  };
+
+  // Selection and the list ------------------------------------------------
+
+  /** Scrolls a region to the middle of the viewport, when the owner has zoomed in. The zoom stays where it is. */
+  const reveal = (region: Region) => {
+    const box = boxOf(region.geometry);
+    viewport.scrollTo?.({ left: (box.x + box.width / 2) * stage.clientWidth - viewport.clientWidth / 2, top: (box.y + box.height / 2) * stage.clientHeight - viewport.clientHeight / 2 });
+  };
+  /** Marks a region selected without rebuilding the list, so keyboard focus stays where it is. */
+  const select = (region: Region | undefined, show: 'none' | 'scroll') => {
     selectedId = region?.id;
-    attachButton.disabled = !region;
-    replaceButton.disabled = !region || !options.onUpdate;
-    deleteButton.disabled = !region || !options.onDelete;
-    deleteConfirm = false;
-    deleteButton.textContent = 'Delete region';
-    if (region && !editingRegion) titleInput.value = region.title;
-    for (const node of svg.querySelectorAll<SVGElement>('[data-region-id]')) node.classList.toggle('is-selected', node.dataset.regionId === selectedId);
-    for (const node of list.querySelectorAll<HTMLElement>('[data-region-id]')) {
-      const isSelected = node.dataset.regionId === selectedId;
-      node.setAttribute('aria-selected', String(isSelected)); node.classList.toggle('is-selected', isSelected);
+    for (const node of svg.querySelectorAll<SVGElement>('.region-editor__region')) node.classList.toggle('is-selected', node.dataset.regionId === selectedId);
+    for (const item of list.querySelectorAll<HTMLElement>('.region-editor__item')) {
+      const chosen = item.dataset.regionId === selectedId;
+      item.classList.toggle('is-selected', chosen); item.setAttribute('aria-selected', String(chosen));
+      const details = item.querySelector<HTMLElement>('.region-editor__details')!;
+      details.replaceChildren(); details.hidden = !chosen;
+      if (chosen && region) fillDetails(region, details);
     }
-    if (region && notify) options.onSelect(region);
-    if (region && notify) {
-      const g = region.geometry;
-      const x = g.type === 'rect' ? g.x : Math.min(...g.points.map(p => p.x));
-      const y = g.type === 'rect' ? g.y : Math.min(...g.points.map(p => p.y));
-      const w = g.type === 'rect' ? g.width : Math.max(...g.points.map(p => p.x)) - x;
-      const h = g.type === 'rect' ? g.height : Math.max(...g.points.map(p => p.y)) - y;
-      const baseHeight = viewport.clientWidth * options.source.height / options.source.width;
-      setZoom(Math.min(.8 / w, .8 * (viewport.clientHeight || baseHeight) / (baseHeight * h)));
-      viewport.scrollTo({left:(x+w/2)*stage.clientWidth-viewport.clientWidth/2,top:(y+h/2)*stage.clientHeight-viewport.clientHeight/2});
-    }
+    renderHandles();
+    if (region && show === 'scroll') reveal(region);
   };
-  const renderRegion = (region: Region) => {
+  const fillDetails = (region: Region, details: HTMLElement) => {
+    const notes = element('div', 'region-editor__notes');
+    options.renderDetails?.(region, notes);
+    const attach = element('button', 'region-editor__attach');
+    attach.type = 'button'; attach.textContent = 'Attach to note…';
+    on(attach, 'click', () => options.onAttach(region));
+    details.append(notes, attach);
+  };
+  const renderAll = () => {
+    for (const node of svg.querySelectorAll('.region-editor__region')) node.remove();
+    list.replaceChildren();
+    for (const region of regions) { renderShape(region); renderItem(region); }
+    count.textContent = regions.length ? String(regions.length) : '';
+    empty.hidden = regions.length > 0;
+    select(regionById(selectedId), 'none');
+  };
+  const renderShape = (region: Region) => {
     const shape = region.geometry.type === 'rect' ? svgElement('rect') : svgElement('polygon');
     shape.classList.add('region-editor__region'); shape.dataset.regionId = region.id;
-    shape.setAttribute('aria-label', region.title || `Region ${region.id}`);
-    if (region.geometry.type === 'rect') {
-      shape.setAttribute('x', String(region.geometry.x)); shape.setAttribute('y', String(region.geometry.y)); shape.setAttribute('width', String(region.geometry.width)); shape.setAttribute('height', String(region.geometry.height));
-    } else shape.setAttribute('points', geometryToSvgPoints(region.geometry.points));
-    const choose = () => { if(mode !== 'select')return; if (editingRegion && editingRegion.id !== region.id) { editingRegion = undefined; resetDrawing(); } setSelected(region, true); };
-    listen(shape, 'click', choose); listen(shape, 'keydown', ((event: KeyboardEvent) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); choose(); } }) as EventListener);
-    svg.append(shape);
+    shape.setAttribute('aria-label', region.title || 'Untitled region');
+    drawShape(shape, region.geometry);
+    on(shape, 'pointerdown', ((event: PointerEvent) => {
+      if (mode !== 'select' || saving || event.button !== 0) return;
+      event.stopPropagation();
+      const current = regionById(region.id)!;
+      if (selectedId !== current.id) select(current, 'none');
+      startDrag(event, current, undefined);
+    }) as EventListener);
+    on(shape, 'contextmenu', ((event: MouseEvent) => { event.preventDefault(); const current = regionById(region.id); if (current) { select(current, 'none'); showMenu(current, event); } }) as EventListener);
+    svg.insertBefore(shape, drawingShape ?? null);
   };
-  const removeRegionShape = (id: string) => {
-    const shape = Array.from(svg.querySelectorAll<SVGElement>('[data-region-id]')).find((node) => node.dataset.regionId === id);
-    shape?.remove();
+  const renderItem = (region: Region) => {
+    const item = element('div', 'region-editor__item');
+    item.dataset.regionId = region.id; item.setAttribute('role', 'option');
+    const row = element('div', 'region-editor__item-row');
+    const title = element('button', 'region-editor__item-title');
+    title.type = 'button'; title.textContent = region.title || 'Untitled region';
+    const more = iconButton('more-horizontal', 'More options', 'region-editor__more');
+    row.append(title, more);
+    const details = element('div', 'region-editor__details'); details.hidden = true;
+    item.append(row, details); list.append(item);
+    const current = () => regionById(region.id)!;
+    on(title, 'click', () => { if (selectedId !== region.id) select(current(), 'scroll'); });
+    on(title, 'dblclick', () => rename(current()));
+    on(more, 'click', ((event: MouseEvent) => { select(current(), 'none'); showMenu(current(), event); }) as EventListener);
+    on(item, 'contextmenu', ((event: MouseEvent) => { event.preventDefault(); select(current(), 'none'); showMenu(current(), event); }) as EventListener);
   };
-  const renderList = () => {
-    list.replaceChildren();
-    for (const region of regions) {
-      const item = element('button', 'region-editor__region-item'); item.type = 'button'; item.dataset.regionId = region.id; item.textContent = region.title || 'Untitled region'; item.setAttribute('role', 'option');
-      item.addEventListener('click', () => { if (editingRegion && editingRegion.id !== region.id) { editingRegion = undefined; resetDrawing(); } setSelected(region, true); });
-      list.append(item);
-    }
-    setSelected(regions.find((region) => region.id === selectedId), Boolean(selectedId));
-  };
-  const resetDrawing = () => { drawingStart = undefined; polygonPoints = []; draftGeometry = undefined; drawingShape?.remove(); drawingShape = undefined; finishButton.hidden = true; saveButton.disabled = !editingRegion; };
-  const setZoom = (next: number) => { zoom = Math.max(1, Math.min(4, next)); stage.style.width = `${zoom * 100}%`; setStatus(zoom === 1 ? 'Full image shown.' : `Zoom ${Math.round(zoom * 100)}%.`); };
-  const submit = async (geometry: Geometry) => {
-    if (saving) return;
-    if (!geometryIsUsable(geometry)) { setStatus('The region is too small or does not have enough points.'); return; }
-    const title = titleInput.value.trim();
-    if (!title) { setStatus('Enter a title before saving the region.'); titleInput.focus(); return; }
-    saving = true; saveButton.disabled = true; titleInput.disabled = true; setStatus('Saving region…');
-    try {
-      const region = await options.onCreate(geometry, title);
-      if (destroyed) return;
-      regions.push(region); titleInput.value = ''; resetDrawing(); renderRegion(region); renderList(); setSelected(region, true); setStatus(`Created ${region.title || 'region'}.`);
-    } catch (error) { saveButton.disabled = !draftGeometry; setStatus(error instanceof Error ? `Could not create region: ${error.message}` : 'Could not create region.'); }
-    finally { saving = false; titleInput.disabled = false; }
-  };
-  const updateSelected = async () => {
-    if (!editingRegion || !options.onUpdate || saving) return;
-    const geometry = draftGeometry ?? editingRegion.geometry;
-    const title = titleInput.value.trim();
-    if (!title) { setStatus('Enter a title before saving changes.'); titleInput.focus(); return; }
-    if (!geometryIsUsable(geometry)) { setStatus('The region is too small or does not have enough points.'); return; }
-    saving = true; saveButton.disabled = true; titleInput.disabled = true; setStatus('Saving region changes…');
-    try {
-      const updated = await options.onUpdate(editingRegion, geometry, title);
-      if (destroyed) return;
-      const index = regions.findIndex((region) => region.id === updated.id);
-      if (index >= 0) regions[index] = updated;
-      removeRegionShape(editingRegion.id);
-      editingRegion = undefined; resetDrawing(); renderRegion(updated); renderList(); setSelected(updated, true); setStatus(`Saved ${updated.title || 'region'}.`);
-    } catch (error) { saveButton.disabled = false; setStatus(error instanceof Error ? `Could not save region: ${error.message}` : 'Could not save region.'); }
-    finally { saving = false; titleInput.disabled = false; }
-  };
-  const finishPolygon = () => { if (polygonPoints.length >= 3) { draftGeometry = normalizePolygon(polygonPoints); saveButton.disabled = false; setStatus('Polygon ready. Add a title and save the region.'); } else setStatus('Add at least three polygon points.'); };
 
-  listen(root, 'click', ((event: Event) => {if(saving){event.preventDefault();event.stopImmediatePropagation();}}), {capture:true});
-  listen(selectButton, 'click', (() => { mode = 'select'; editingRegion = undefined; resetDrawing(); setStatus('Select a region or choose a drawing tool.'); }));
-  listen(replaceButton, 'click', (() => { const region = regions.find((candidate) => candidate.id === selectedId); if (!region || !options.onUpdate) return; editingRegion = region; titleInput.value = region.title; mode = 'rect'; resetDrawing(); setStatus('Draw a replacement, or save to rename this region.'); }));
-  listen(rectButton, 'click', (() => { mode = 'rect'; resetDrawing(); setStatus('Drag on the image to draw a rectangle.'); }));
-  listen(polygonButton, 'click', (() => { mode = 'polygon'; resetDrawing(); finishButton.hidden = false; setStatus('Click points on the image, then finish the polygon.'); }));
-  listen(finishButton, 'click', finishPolygon);
-  listen(saveButton, 'click', (() => { if (editingRegion) void updateSelected(); else if (draftGeometry) void submit(draftGeometry); }));
-  listen(cancelButton, 'click', (() => { editingRegion = undefined; resetDrawing(); setStatus('Drawing cancelled.'); }));
-  listen(sourceButton, 'click', (() => { if (options.onOpenArticle) { try { void Promise.resolve(options.onOpenArticle()).catch((error) => setStatus(error instanceof Error ? `Could not open source note: ${error.message}` : 'Could not open source note.')); } catch (error) { setStatus(error instanceof Error ? `Could not open source note: ${error.message}` : 'Could not open source note.'); } } }));
-  listen(attachButton, 'click', (() => { const region = regions.find((candidate) => candidate.id === selectedId); if (region) options.onAttach(region); }));
-  listen(deleteButton, 'click', (() => {
-    const region = regions.find((candidate) => candidate.id === selectedId);
-    if (!region || !options.onDelete || saving) return;
-    if (!deleteConfirm) { deleteConfirm = true; deleteButton.textContent = `Confirm delete “${region.title || 'region'}”`; setStatus('Click delete again to confirm.'); return; }
-    saving = true; deleteButton.disabled = true; titleInput.disabled = true; setStatus('Deleting region…');
-    void Promise.resolve().then(() => options.onDelete!(region)).then(() => {
+  // Changing a saved region -----------------------------------------------
+
+  const update = async (region: Region, geometry: Geometry, title: string, what: string) => {
+    if (!options.onUpdate || saving) return;
+    saving = true; setStatus(`Saving ${what}…`);
+    try {
+      const saved = await options.onUpdate(region, geometry, title);
       if (destroyed) return;
-      const index = regions.findIndex((candidate) => candidate.id === region.id); if (index >= 0) regions.splice(index, 1);
-      removeRegionShape(region.id); editingRegion = undefined; selectedId = undefined; titleInput.value = ''; renderList(); setStatus('Region deleted.');
-    }).catch((error) => { deleteButton.disabled = false; deleteConfirm = false; deleteButton.textContent = 'Delete region'; setStatus(error instanceof Error ? `Could not delete region: ${error.message}` : 'Could not delete region.'); }).finally(() => { saving = false; titleInput.disabled = false; });
-  }));
-  listen(zoomOutButton, 'click', (() => setZoom(zoom - 0.5)));
-  listen(zoomInButton, 'click', (() => setZoom(zoom + 0.5)));
-  listen(fitButton, 'click', (() => setZoom(1)));
+      regions[regions.findIndex((candidate) => candidate.id === saved.id)] = saved;
+      setStatus(`Saved “${saved.title}”.`);
+    } catch (error) { setStatus(failure(`save ${what}`, error)); }
+    finally { saving = false; if (!destroyed) renderAll(); }
+  };
+  /** Renames in place, as the file explorer does: Enter or leaving the field saves, Escape restores. */
+  const rename = (region: Region) => {
+    if (!options.onUpdate) return;
+    const item = itemFor(region.id); const title = item?.querySelector<HTMLElement>('.region-editor__item-title');
+    if (!item || !title) return;
+    const input = element('input', 'region-editor__rename');
+    input.type = 'text'; input.value = region.title; input.setAttribute('aria-label', 'Region name');
+    title.replaceWith(input); input.focus(); input.select();
+    let done = false;
+    const finish = (keep: boolean) => {
+      if (done) return; done = true;
+      const next = input.value.trim();
+      input.replaceWith(title);
+      if (keep && next && next !== region.title) { title.textContent = next; void update(region, region.geometry, next, 'the name'); }
+      title.focus();
+    };
+    on(input, 'keydown', ((event: KeyboardEvent) => {
+      if (event.key === 'Enter') { event.preventDefault(); finish(true); }
+      else if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); finish(false); }
+    }) as EventListener);
+    on(input, 'blur', () => finish(true));
+  };
+  const redraw = (region: Region) => {
+    if (!options.onUpdate) return;
+    redrawing = region; setMode(region.geometry.type);
+  };
+  const remove = async (region: Region) => {
+    if (!options.onDelete || saving) return;
+    saving = true;
+    try {
+      if (!(await options.onDelete(region)) || destroyed) return;
+      regions.splice(regions.findIndex((candidate) => candidate.id === region.id), 1);
+      if (selectedId === region.id) selectedId = undefined;
+      renderAll(); setStatus(`Deleted “${region.title}”.`);
+    } catch (error) { setStatus(failure('delete the region', error)); }
+    finally { saving = false; }
+  };
+  const showMenu = (region: Region, event: MouseEvent) => {
+    const menu = new Menu();
+    if (options.onUpdate) menu.addItem((item) => item.setTitle('Rename').setIcon('pencil').onClick(() => rename(region)));
+    menu.addItem((item) => item.setTitle('Attach to note…').setIcon('link').onClick(() => options.onAttach(region)));
+    if (options.onUpdate) menu.addItem((item) => item.setTitle('Redraw shape').setIcon('square-dashed').onClick(() => redraw(region)));
+    if (options.onOpenArticle) menu.addItem((item) => item.setTitle('Open source note').setIcon('file-text').onClick(() => options.onOpenArticle?.()));
+    if (options.onDelete) {
+      menu.addSeparator();
+      menu.addItem((item) => item.setTitle('Delete region').setIcon('trash-2').setWarning(true).onClick(() => void remove(region)));
+    }
+    menu.showAtMouseEvent(event);
+  };
+
+  // Handles: drag a corner or vertex, or the whole shape, and save on release.
+
+  const renderHandles = () => {
+    handleLayer.replaceChildren();
+    const region = regionById(selectedId);
+    if (!region || mode !== 'select' || !options.onUpdate) return;
+    handlePoints(region.geometry).forEach((point, index) => {
+      const grip = element('div', 'region-editor__handle');
+      grip.style.left = `${point.x * 100}%`; grip.style.top = `${point.y * 100}%`;
+      on(grip, 'pointerdown', ((event: PointerEvent) => {
+        if (saving || event.button !== 0) return;
+        event.stopPropagation(); startDrag(event, regionById(region.id)!, index);
+      }) as EventListener);
+      handleLayer.append(grip);
+    });
+  };
+  const placeHandles = (geometry: Geometry) => {
+    const grips = handleLayer.querySelectorAll<HTMLElement>('.region-editor__handle');
+    handlePoints(geometry).forEach((point, index) => { const grip = grips[index]; if (grip) { grip.style.left = `${point.x * 100}%`; grip.style.top = `${point.y * 100}%`; } });
+  };
+  const startDrag = (event: PointerEvent, region: Region, handle: number | undefined) => {
+    if (!options.onUpdate) return;
+    drag = { region, handle, from: pointFromEvent(event), screen: { x: event.clientX, y: event.clientY }, geometry: region.geometry, moved: false };
+    (event.target as Element).setPointerCapture?.(event.pointerId);
+  };
+  const moveDrag = (event: PointerEvent) => {
+    if (!drag) return;
+    if (!drag.moved && Math.hypot(event.clientX - drag.screen.x, event.clientY - drag.screen.y) < DRAG_THRESHOLD) return;
+    drag.moved = true;
+    const point = pointFromEvent(event);
+    drag.geometry = drag.handle === undefined
+      ? translateGeometry(drag.region.geometry, point.x - drag.from.x, point.y - drag.from.y)
+      : dragHandle(drag.region.geometry, drag.handle, point);
+    const shape = shapeFor(drag.region.id); if (shape) drawShape(shape, drag.geometry);
+    placeHandles(drag.geometry);
+  };
+  const endDrag = () => {
+    if (!drag) return;
+    const { region, geometry, moved } = drag; drag = undefined;
+    if (!moved) return;
+    if (!geometryIsUsable(geometry)) { setStatus('The region is too small. It was not changed.'); renderAll(); return; }
+    void update(region, geometry, region.title, 'the shape');
+  };
+
+  // Zoom ------------------------------------------------------------------
+
+  /** At 100% the whole image fits the viewport in both directions; zoom multiplies that. */
+  const setZoom = (next: number) => {
+    zoom = Math.max(1, Math.min(4, next));
+    const ratio = options.source.width / options.source.height;
+    stage.style.width = `calc(${zoom} * min(100%, ${VIEWPORT_HEIGHT} * ${ratio}))`;
+    zoomLevel.textContent = `${Math.round(zoom * 100)}%`;
+    zoomOutButton.disabled = zoom <= 1; zoomInButton.disabled = zoom >= 4;
+  };
+
+  // Events ----------------------------------------------------------------
+
+  listen(root, 'click', ((event: Event) => { if (saving) { event.preventDefault(); event.stopImmediatePropagation(); } }), { capture: true });
+  for (const [name, button] of Object.entries(toolButtons)) listen(button, 'click', () => { redrawing = undefined; setMode(name as Mode); });
+  listen(sourceButton, 'click', () => options.onOpenArticle?.());
+  listen(zoomOutButton, 'click', () => setZoom(zoom - 0.5));
+  listen(zoomInButton, 'click', () => setZoom(zoom + 0.5));
+  listen(fitButton, 'click', () => setZoom(1));
+  listen(viewport, 'wheel', ((event: WheelEvent) => { if (!event.ctrlKey && !event.metaKey) return; event.preventDefault(); setZoom(zoom * (event.deltaY < 0 ? 1.1 : 1 / 1.1)); }) as EventListener, { passive: false });
+
   listen(svg, 'pointerdown', ((event: PointerEvent) => {
     if (saving || event.button !== 0) return;
-    if (mode === 'select') return;
-    if (mode === 'polygon') { polygonPoints.push(pointFromEvent(event)); if (!drawingShape) drawingShape = svgElement('polyline'); drawingShape.classList.add('region-editor__draft'); drawingShape.setAttribute('points', geometryToSvgPoints(polygonPoints)); svg.append(drawingShape); return; }
-    drawingStart = pointFromEvent(event); svg.setPointerCapture?.(event.pointerId);
+    if (mode === 'select') { select(undefined, 'none'); return; }
+    if (namer) resetDrawing();
+    const point = pointFromEvent(event);
+    if (mode === 'polygon') {
+      const first = polygonPoints[0], last = polygonPoints[polygonPoints.length - 1];
+      if (polygonPoints.length >= 3 && (screenDistance(point, first) <= CLOSE_REACH || screenDistance(point, last) <= CLOSE_REACH)) { finishPolygon(); return; }
+      polygonPoints.push(point);
+      if (!drawingShape) { drawingShape = svgElement('polyline'); drawingShape.classList.add('region-editor__draft'); svg.append(drawingShape); }
+      drawingShape.setAttribute('points', geometryToSvgPoints(polygonPoints));
+      setStatus(polygonPoints.length < 3 ? HINTS.polygon : 'To finish, click the first point, double-click, or press Enter.');
+      return;
+    }
+    drawingStart = point; svg.setPointerCapture?.(event.pointerId);
   }) as EventListener);
-  listen(svg, 'pointermove', ((event: PointerEvent) => { if (mode === 'rect' && drawingStart) { const geometry = normalizeRect(drawingStart, pointFromEvent(event)); draftGeometry = geometry; saveButton.disabled = false; if (!drawingShape) { drawingShape = svgElement('rect'); drawingShape.classList.add('region-editor__draft'); svg.append(drawingShape); } drawingShape.setAttribute('x', String(geometry.x)); drawingShape.setAttribute('y', String(geometry.y)); drawingShape.setAttribute('width', String(geometry.width)); drawingShape.setAttribute('height', String(geometry.height)); } }) as EventListener);
-  listen(svg, 'pointerup', ((event: PointerEvent) => { if (mode === 'rect' && drawingStart) { draftGeometry = normalizeRect(drawingStart, pointFromEvent(event)); saveButton.disabled = false; drawingStart = undefined; setStatus('Rectangle ready. Add a title and save the region.'); } }) as EventListener);
-  listen(svg, 'pointercancel', (() => { resetDrawing(); setStatus('Drawing cancelled.'); }));
-  listen(root, 'keydown', ((event: KeyboardEvent) => { if (event.key === 'Escape' && !saving && (draftGeometry || drawingStart || polygonPoints.length)) { event.preventDefault(); event.stopPropagation(); editingRegion = undefined; resetDrawing(); setStatus('Drawing cancelled.'); } }) as EventListener);
-  listen(image, 'error', (() => setStatus('The image could not be loaded.')));
+  listen(stage, 'pointermove', ((event: PointerEvent) => {
+    if (drag) { moveDrag(event); return; }
+    if (mode !== 'rect' || !drawingStart) return;
+    const geometry = normalizeRect(drawingStart, pointFromEvent(event));
+    if (!drawingShape) { drawingShape = svgElement('rect'); drawingShape.classList.add('region-editor__draft'); svg.append(drawingShape); }
+    drawShape(drawingShape, geometry);
+  }) as EventListener);
+  listen(stage, 'pointerup', ((event: PointerEvent) => {
+    if (drag) { endDrag(); return; }
+    if (mode !== 'rect' || !drawingStart) return;
+    const geometry = normalizeRect(drawingStart, pointFromEvent(event)); drawingStart = undefined;
+    if (!geometryIsUsable(geometry)) { resetDrawing(); hint(); return; }
+    askForName(geometry);
+  }) as EventListener);
+  listen(stage, 'pointercancel', () => { if (drag) { drag = undefined; renderAll(); } else if (drawingStart) resetDrawing(); });
 
-  for (const region of regions) renderRegion(region);
-  renderList();
-  if (image.complete && image.naturalWidth === 0) setStatus('The image could not be loaded.');
+  listen(root, 'keydown', ((event: KeyboardEvent) => {
+    if (isTextField(event.target) || event.ctrlKey || event.metaKey || event.altKey || saving) return;
+    const selected = regionById(selectedId);
+    const handled = (() => {
+      switch (event.key) {
+        case 'v': case 'V': redrawing = undefined; setMode('select'); return true;
+        case 'r': case 'R': setMode('rect'); return true;
+        case 'p': case 'P': setMode('polygon'); return true;
+        case 'Enter': if (mode === 'polygon' && polygonPoints.length) { finishPolygon(); return true; } return false;
+        case 'Escape': return cancel();
+        case 'Delete': case 'Backspace': if (selected && mode === 'select') { void remove(selected); return true; } return false;
+        case 'F2': if (selected) { rename(selected); return true; } return false;
+        case '+': case '=': setZoom(zoom + 0.5); return true;
+        case '-': setZoom(zoom - 0.5); return true;
+        case '0': setZoom(1); return true;
+        default: return false;
+      }
+    })();
+    if (handled) { event.preventDefault(); event.stopPropagation(); }
+  }) as EventListener);
+  listen(image, 'error', () => setStatus('The image could not be loaded.'));
+
+  renderAll(); setZoom(1); setMode(mode);
+  if (image.complete && image.naturalWidth === 0 && options.imageUrl) setStatus('The image could not be loaded.');
+  // The modal takes focus after it opens; take it back so the tool keys work at once.
+  window.setTimeout(() => { if (!destroyed && !root.contains(document.activeElement)) root.focus({ preventScroll: true }); }, 0);
 
   return {
     destroy() { if (destroyed) return; destroyed = true; cleanups.splice(0).forEach((cleanup) => cleanup()); root.remove(); },
-    select(id: string) { const region = regions.find((candidate) => candidate.id === id); if (!region) return; setSelected(region, true); focusSelected(); },
+    cancel,
+    refresh() { if (!destroyed) select(regionById(selectedId), 'none'); },
+    select(id: string) { const region = regionById(id); if (!region) return; select(region, 'scroll'); itemFor(id)?.querySelector<HTMLElement>('.region-editor__item-title')?.focus(); },
   };
 }

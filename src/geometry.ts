@@ -41,3 +41,28 @@ export function geometryIsUsable(geometry: Geometry): boolean {
 export function geometryToSvgPoints(points: Point[]): string {
   return points.map((point) => `${point.x},${point.y}`).join(' ');
 }
+
+const round = (value: number) => Number(value.toFixed(6));
+
+/** Moves a shape by a fraction of the image, stopping at the image's edge. */
+export function translateGeometry<G extends Geometry>(geometry: G, dx: number, dy: number): G {
+  const xs = geometry.type === 'rect' ? [geometry.x, geometry.x + geometry.width] : geometry.points.map((p) => p.x);
+  const ys = geometry.type === 'rect' ? [geometry.y, geometry.y + geometry.height] : geometry.points.map((p) => p.y);
+  const x = Math.max(-Math.min(...xs), Math.min(1 - Math.max(...xs), dx));
+  const y = Math.max(-Math.min(...ys), Math.min(1 - Math.max(...ys), dy));
+  if (geometry.type === 'rect') return { ...geometry, x: round(geometry.x + x), y: round(geometry.y + y) };
+  return { ...geometry, points: geometry.points.map((p) => ({ x: round(p.x + x), y: round(p.y + y) })) };
+}
+
+/** The points a shape can be dragged by: a rectangle's corners clockwise from top left, or a polygon's vertices. */
+export function handlePoints(geometry: Geometry): Point[] {
+  if (geometry.type === 'polygon') return geometry.points;
+  const { x, y, width, height } = geometry;
+  return [{ x, y }, { x: round(x + width), y }, { x: round(x + width), y: round(y + height) }, { x, y: round(y + height) }];
+}
+
+/** Drags one handle from `handlePoints` to a new point. A rectangle keeps the opposite corner fixed. */
+export function dragHandle<G extends Geometry>(geometry: G, index: number, point: Point): G {
+  if (geometry.type === 'polygon') return { ...geometry, points: geometry.points.map((p, i) => (i === index ? normalizePoint(point) : p)) };
+  return normalizeRect(handlePoints(geometry)[(index + 2) % 4], point) as G;
+}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { geometryIsUsable, geometryToSvgPoints, normalizePoint, normalizePolygon, normalizeRect } from '../src/geometry';
+import { dragHandle, geometryIsUsable, geometryToSvgPoints, handlePoints, normalizePoint, normalizePolygon, normalizeRect, translateGeometry } from '../src/geometry';
 
 describe('region geometry', () => {
   it('clamps points and normalizes a rectangle regardless of drag direction', () => {
@@ -17,5 +17,30 @@ describe('region geometry', () => {
     expect(geometryIsUsable(normalizeRect({ x: 0, y: 0 }, { x: 0.0001, y: 0.5 }))).toBe(false);
     expect(geometryIsUsable({ type: 'polygon', points: [{ x: 0, y: 0 }, { x: 1, y: 1 }] })).toBe(false);
     expect(geometryIsUsable({ type: 'polygon', points: [{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 0, y: 1 }] })).toBe(true);
+  });
+});
+
+describe('editing a saved shape', () => {
+  it('moves a shape and keeps it inside the image', () => {
+    const rect = normalizeRect({ x: 0.1, y: 0.1 }, { x: 0.3, y: 0.4 });
+    expect(translateGeometry(rect, 0.2, 0.1)).toEqual({ type: 'rect', x: 0.3, y: 0.2, width: 0.2, height: 0.3 });
+    expect(translateGeometry(rect, 0.9, -0.5)).toEqual({ type: 'rect', x: 0.8, y: 0, width: 0.2, height: 0.3 });
+    const triangle = normalizePolygon([{ x: 0.1, y: 0.1 }, { x: 0.5, y: 0.1 }, { x: 0.3, y: 0.4 }]);
+    expect(translateGeometry(triangle, -0.5, 0).points.map((p) => p.x)).toEqual([0, 0.4, 0.2]);
+  });
+
+  it('drags a rectangle corner and lets it cross the opposite corner', () => {
+    const rect = normalizeRect({ x: 0.2, y: 0.2 }, { x: 0.6, y: 0.5 });
+    expect(dragHandle(rect, 2, { x: 0.8, y: 0.9 })).toEqual({ type: 'rect', x: 0.2, y: 0.2, width: 0.6, height: 0.7 });
+    expect(dragHandle(rect, 0, { x: 0.7, y: 0.1 })).toEqual({ type: 'rect', x: 0.6, y: 0.1, width: 0.1, height: 0.4 });
+  });
+
+  it('drags one polygon vertex and leaves the others', () => {
+    const triangle = normalizePolygon([{ x: 0.1, y: 0.1 }, { x: 0.5, y: 0.1 }, { x: 0.3, y: 0.4 }]);
+    expect(dragHandle(triangle, 1, { x: 0.9, y: 1.4 }).points).toEqual([{ x: 0.1, y: 0.1 }, { x: 0.9, y: 1 }, { x: 0.3, y: 0.4 }]);
+  });
+
+  it('lists handles as rectangle corners clockwise from top left, or polygon vertices', () => {
+    expect(handlePoints(normalizeRect({ x: 0.2, y: 0.2 }, { x: 0.6, y: 0.5 }))).toEqual([{ x: 0.2, y: 0.2 }, { x: 0.6, y: 0.2 }, { x: 0.6, y: 0.5 }, { x: 0.2, y: 0.5 }]);
   });
 });

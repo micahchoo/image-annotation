@@ -32,10 +32,19 @@ export interface RegionEditorOptions {
  regions: Region[];
  selectedId?: string;
  onCreate(geometry: Geometry, title: string): Promise<Region>;
- onSelect(region: Region): void;
  onAttach(region: Region): void;
  onUpdate?(region: Region, geometry: Geometry, title: string): Promise<Region>;
- onDelete?(region: Region): Promise<void>;
+ /** Asks the owner, then deletes. False when the owner cancelled. */
+ onDelete?(region: Region): Promise<boolean>;
  onOpenArticle?: () => void;
+ /** Fills the selected region's row in the list: its attached notes. */
+ renderDetails?(region: Region, el: HTMLElement): void;
 }
-export interface RegionEditorHandle { destroy(): void; select(id: string): void }
+export interface RegionEditorHandle {
+ destroy(): void;
+ select(id: string): void;
+ /** Discards a drawing in progress. False when there was nothing to discard. */
+ cancel(): boolean;
+ /** Redraws the selected region's details, after its notes changed. */
+ refresh(): void;
+}

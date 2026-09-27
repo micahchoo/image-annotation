@@ -1,6 +1,6 @@
 import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest';
 vi.mock('obsidian',()=>({normalizePath:(path:string)=>path,
- TFile:class TFile{},Component:class Component{},Modal:class Modal{},MarkdownView:class MarkdownView{},MarkdownRenderChild:class MarkdownRenderChild{},Menu:class Menu{},Notice:class Notice{},FuzzySuggestModal:class FuzzySuggestModal{},MarkdownRenderer:{},
+ TFile:class TFile{},Component:class Component{},Modal:class Modal{},MarkdownView:class MarkdownView{},MarkdownRenderChild:class MarkdownRenderChild{},Menu:class Menu{},Notice:class Notice{},FuzzySuggestModal:class FuzzySuggestModal{},AbstractInputSuggest:class AbstractInputSuggest{},ButtonComponent:class ButtonComponent{},Scope:class Scope{},Setting:class Setting{},setIcon(){},setTooltip(){},MarkdownRenderer:{},
  Plugin:class Plugin{addCommand(){}addRibbonIcon(){}registerEvent(){}registerDomEvent(){}registerMarkdownCodeBlockProcessor(){}register(){}},
 }));
 import {TFile} from 'obsidian';

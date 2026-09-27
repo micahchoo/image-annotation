@@ -1,26 +1,83 @@
-.ia-image-modal { width: min(1180px, 96vw); max-width: 96vw; }
-.ia-image-modal .modal-content { overflow: auto; }
-.region-editor { color: var(--text-normal); }
-.region-editor__toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding-block: 8px; }
-.region-editor__title-label { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 200px; }
-.region-editor__title { width: 100%; min-width: 120px; }
-.region-editor__status { color: var(--text-muted); min-height: 1.8em; font-size: var(--font-ui-small); }
-.region-editor__body { display: grid; grid-template-columns: minmax(0, 1fr) 190px; gap: 12px; align-items: start; }
-.region-editor__stage { position: relative; line-height: 0; width: 100%; }
+.ia-image-modal { width: min(1240px, 96vw); max-width: 96vw; }
+.ia-movable .modal-header { cursor: grab; user-select: none; }
+.ia-movable .modal-header:active { cursor: grabbing; }
+.region-editor { color: var(--text-normal); display: flex; flex-direction: column; gap: 8px; }
+.region-editor:focus { outline: none; }
+
+/* Toolbar: tool group, then the image's own controls. */
+.region-editor__toolbar { display: flex; align-items: center; gap: 8px; }
+.region-editor__spacer { flex: 1; }
+.region-editor__group { display: flex; align-items: center; gap: 2px; padding: 2px; border-radius: var(--radius-m); background: var(--background-secondary); }
+.region-editor__tool.is-active, .region-editor__tool.is-active:hover { background: var(--interactive-accent); color: var(--text-on-accent); }
+.region-editor__zoom-level { min-width: 4.5ch; text-align: center; font-size: var(--font-ui-smaller); color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.region-editor .clickable-icon:disabled { opacity: .4; cursor: default; }
+
+/* The image and what is drawn over it. */
+.region-editor__body { display: grid; grid-template-columns: minmax(0, 1fr) 250px; gap: 12px; align-items: start; }
+.region-editor__viewport { overflow: auto; max-height: 68vh; /* VIEWPORT_HEIGHT in region-editor.ts */ border: 1px solid var(--background-modifier-border); border-radius: var(--radius-m); background: var(--background-secondary); }
+.region-editor__stage { position: relative; line-height: 0; width: 100%; margin-inline: auto; }
 .region-editor__image { display: block; width: 100%; height: auto; max-width: none; user-select: none; pointer-events: none; }
-.region-editor__overlay { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: crosshair; }
-.region-editor__region, .region-editor__draft { fill: rgba(88, 130, 235, .16); stroke: var(--interactive-accent, #5976da); stroke-width: 2px; vector-effect: non-scaling-stroke; }
+.region-editor__overlay { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; }
+.region-editor.is-drawing .region-editor__overlay { cursor: crosshair; }
+.region-editor.is-drawing .region-editor__region { pointer-events: none; }
+.region-editor__region, .region-editor__draft { fill: hsla(var(--interactive-accent-hsl), .12); stroke: var(--interactive-accent); stroke-width: 2px; vector-effect: non-scaling-stroke; }
 .region-editor__region { cursor: pointer; }
-.region-editor__region.is-selected { stroke: var(--text-accent, #7354df); stroke-width: 4px; fill: rgba(125, 95, 220, .25); }
+.region-editor__region:hover { fill: hsla(var(--interactive-accent-hsl), .22); }
+.region-editor__region.is-selected { stroke-width: 3px; fill: hsla(var(--interactive-accent-hsl), .25); cursor: move; }
 .region-editor__draft { stroke-dasharray: 5 4; pointer-events: none; }
-.region-editor__list { display: flex; flex-direction: column; gap: 6px; max-height: 55vh; overflow: auto; }
-.region-editor__region-item { white-space: normal; height: auto; text-align: start; padding: 10px; }
-.region-editor__region-item.is-selected { background: var(--background-modifier-hover); outline: 2px solid var(--interactive-accent); outline-offset: -2px; }
-.region-editor__viewport { overflow: auto; max-height: 58vh; border: 1px solid var(--background-modifier-border); border-radius: 8px; }
-.ia-attached { border-top: 1px solid var(--background-modifier-border); margin-top: 16px; }
-.ia-attached-row { padding: 12px 0; border-bottom: 1px solid var(--background-modifier-border); }
-.ia-attach { display: flex; flex-direction: column; gap: 12px; }
-.ia-attach textarea { width: 100%; resize: vertical; min-height: 120px; }
+.region-editor__handles { position: absolute; inset: 0; pointer-events: none; }
+.region-editor__handle { position: absolute; width: 12px; height: 12px; margin: -6px 0 0 -6px; border: 2px solid var(--interactive-accent); border-radius: 3px; background: var(--background-primary); pointer-events: auto; cursor: grab; touch-action: none; }
+.region-editor__handle:active { cursor: grabbing; }
+.region-editor__namer { position: absolute; z-index: 2; width: 240px; margin-top: 8px; padding: 8px; line-height: var(--line-height-tight); border: 1px solid var(--background-modifier-border); border-radius: var(--radius-m); background: var(--background-primary); box-shadow: var(--shadow-s); }
+.region-editor__namer input { width: 100%; }
+.region-editor__namer-note { margin-top: 4px; font-size: var(--font-ui-smaller); color: var(--text-faint); }
+.region-editor__namer-note.is-error { color: var(--text-error); }
+
+/* The region list, drawn like a file explorer. */
+.region-editor__sidebar { display: flex; flex-direction: column; gap: 4px; max-height: 68vh; overflow: auto; }
+.region-editor__sidebar-heading { display: flex; justify-content: space-between; padding: 4px 8px; font-size: var(--font-ui-small); font-weight: var(--font-semibold); color: var(--text-muted); }
+.region-editor__count { font-weight: normal; color: var(--text-faint); }
+.region-editor__empty { margin: 0; padding: 4px 8px; font-size: var(--font-ui-small); color: var(--text-muted); }
+.region-editor__list { display: flex; flex-direction: column; gap: 2px; }
+.region-editor__item { border-radius: var(--radius-s); }
+.region-editor__item.is-selected { background: var(--background-secondary); }
+.region-editor__item-row { display: flex; align-items: center; border-radius: var(--radius-s); }
+.region-editor__item-row:hover { background: var(--background-modifier-hover); }
+.region-editor__item.is-selected .region-editor__item-row { background: var(--nav-item-background-active, var(--background-modifier-active-hover)); }
+.region-editor__item-title { flex: 1; min-width: 0; height: auto; justify-content: flex-start; padding: 4px 8px; background: none; box-shadow: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--font-ui-small); color: var(--text-normal); }
+.region-editor__item-title:hover { background: none; }
+.region-editor__more { opacity: 0; }
+.region-editor__item-row:hover .region-editor__more, .region-editor__item.is-selected .region-editor__more, .region-editor__more:focus-visible { opacity: 1; }
+.region-editor__rename { flex: 1; min-width: 0; }
+.region-editor__details { display: flex; flex-direction: column; gap: 8px; padding: 6px 8px 8px; }
+.region-editor__attach { width: 100%; font-size: var(--font-ui-small); }
+.ia-note-empty { margin: 0; font-size: var(--font-ui-small); color: var(--text-muted); }
+.ia-note { font-size: var(--font-ui-small); }
+.ia-note-head { display: flex; align-items: center; justify-content: space-between; gap: 4px; }
+.ia-note-head .internal-link { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ia-note-caption { color: var(--text-muted); display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.ia-note-caption > * { margin-block: 2px; }
+
+/* What to do next, and the keys that do it. */
+.region-editor__footer { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; min-height: 1.8em; font-size: var(--font-ui-small); color: var(--text-muted); }
+.region-editor__keys { flex-shrink: 0; color: var(--text-faint); }
+.region-editor__keys kbd { font-size: var(--font-ui-smaller); }
+
+/* Attach dialog. */
+.ia-attach-caption { flex-direction: column; align-items: stretch; gap: 8px; }
+.ia-attach-caption textarea { width: 100%; resize: vertical; }
+.ia-suggest-path { color: var(--text-muted); }
+.ia-suggest-new { color: var(--text-accent); }
+
+@media (max-width: 650px) {
+ .ia-image-modal { width: 100vw; }
+ .region-editor__body { grid-template-columns: minmax(0, 1fr); }
+ .region-editor__sidebar { max-height: 200px; }
+ .region-editor__keys { display: none; }
+ .region-editor__more { opacity: 1; }
+}
+.modal .region-editor [hidden] { display: none; }
+.region-editor .clickable-icon:focus-visible, .region-editor__region:focus-visible, .region-reference button:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 2px; }
 .ia-error, .region-reference-fallback { color: var(--text-error, #b52b35); }
 .region-reference { border: 1px solid var(--background-modifier-border); border-radius: 10px; overflow: hidden; margin-block: 12px; background: var(--background-primary); }
 .region-reference-content { padding: 12px; }
@@ -32,12 +89,4 @@
 .region-reference-attribution { padding: 8px 12px; color: var(--text-muted); background: var(--background-secondary); font-size: var(--font-ui-small); }
 .region-reference-compact > summary { padding: 10px 12px; cursor: pointer; }
 .region-reference-compact[open] > summary { border-bottom: 1px solid var(--background-modifier-border); }
-.region-editor button:focus-visible, .region-reference button:focus-visible, .region-editor__region:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 2px; }
-@media (max-width: 650px) {
- .region-editor__body { grid-template-columns: minmax(0, 1fr); }
- .region-editor__list { max-height: 150px; }
- .ia-image-modal { width: 100vw; }
- .region-editor__toolbar button { min-height: 36px; }
-}
-.modal .region-editor [hidden], .modal .ia-attach [hidden] { display: none; }
 .region-reference-control-error { color: var(--text-error); font-size: var(--font-ui-small); }

@@ -4,7 +4,7 @@
 
 Place the cursor in an ordinary text paragraph, or select text within it.
 Run **Image Annotation: Attach an image region to this paragraph**.
-Choose a saved region or draw a new one. Write a caption and select **Attach to note**.
+Choose a saved region or draw a new one. Write a caption and select **Attach**.
 
 The plugin adds an Obsidian block ID to the paragraph. Existing block IDs remain unchanged.
 For lists, tables, headings, and code blocks, attach to the whole note instead.
@@ -25,13 +25,34 @@ Choose the line whose display you want to change. Reading view identifies the oc
 ## Edit a region
 
 Run **Image Annotation: Browse image regions** and choose a region.
-Select **Edit region**, change the title or draw a replacement, then select **Save region**.
-The region keeps its existing note attachments.
+The editor opens with the region selected.
 
-To delete a region, select **Delete region**, then select the confirmation button.
-Deletion removes the region and its attachments from the index. Caption files remain in the vault.
-Select **When deleting a region, remove its previews from notes** to remove its fenced previews too.
+- To change the shape, drag the region or one of its handles. The change saves when you release the pointer.
+- To rename the region, double-click its name in the list, or press F2. Press Enter to save.
+- To draw the shape again, right-click the region and select **Redraw shape**.
+
+The region keeps its note attachments.
+
+To delete a region, select it and press Delete, or right-click it and select **Delete region**.
+A dialog asks you to confirm. Deletion removes the region and its attachments from the index.
+Caption files remain in the vault.
+In the dialog, turn on **Also remove its previews from notes** to remove its fenced previews too.
 Surrounding writing and caption links remain unchanged.
+
+## Editor keys
+
+| Key | Action |
+| --- | --- |
+| V | Select and change regions |
+| R | Draw a rectangle |
+| P | Draw a polygon |
+| Enter | Finish a polygon |
+| Esc | Discard the drawing |
+| Delete | Delete the selected region |
+| F2 | Rename the selected region |
+| + / − / 0 | Zoom in, zoom out, fit the image |
+
+Ctrl + scroll also zooms.
 
 Run **Image Annotation: Remove unavailable references** to review notes with broken region previews and remove those previews.
 
