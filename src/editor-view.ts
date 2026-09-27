@@ -64,6 +64,9 @@ export class ImageEditorView extends ItemView {
     this.handle.refresh();
   }
 
+  /** Redraws only the selected row: its note's text or its backlinks changed, not the regions. */
+  refreshDetails() { this.handle?.refresh(); }
+
   async onClose() { this.handle?.destroy(); this.handle = undefined; }
 
   private async mount() {

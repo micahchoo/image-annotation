@@ -114,7 +114,7 @@ export default class ImageAnnotationPlugin extends Plugin implements CropHost {
  /** The selected row reads the note's text and backlinks; redraw it soon after any note changes. */
  detailsChanged(){
   window.clearTimeout(this.detailsTimer);
-  this.detailsTimer=window.setTimeout(()=>{for(const editor of this.editors())editor.refresh();},200);
+  this.detailsTimer=window.setTimeout(()=>{for(const editor of this.editors())editor.refreshDetails();},200);
  }
  track(modal:Modal){this.modals.add(modal);modal.open();}
  untrack(modal:Modal){this.modals.delete(modal);}

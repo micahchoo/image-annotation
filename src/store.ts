@@ -45,8 +45,6 @@ export class RegionStore {
     // keeps it, which is the original, because Obsidian names a copy "Eyes 1".
     found.sort((a, b) => a.file.path.length - b.file.path.length || a.file.path.localeCompare(b.file.path));
     for (const { file, region } of found) await this.adopt(file, region);
-    const order = this.app.vault.getMarkdownFiles().map((file) => file.path);
-    this.regions = new Map([...this.regions].sort(([, a], [, b]) => order.indexOf(a.notePath) - order.indexOf(b.notePath)));
   }
 
   allRegions(): Region[] { return [...this.regions.values()]; }

@@ -247,6 +247,13 @@ describe('changes made outside the editor', () => {
     expect(host.querySelectorAll('.region-editor__region')).toHaveLength(2);
   });
 
+  it('leaves the list alone when the regions have not changed, so an echo of its own save costs nothing', () => {
+    mount([region('a', 'Eyes')]);
+    const before = items()[0];
+    handle!.setRegions([region('a', 'Eyes')]);
+    expect(items()[0]).toBe(before);
+  });
+
   it('waits until a drag ends before it redraws', async () => {
     const eyes = region('a', 'Eyes'); const svg = mount([eyes], { selectedId: 'a' });
     pointer(q('.region-editor__region'), 'pointerdown', 25, 25); pointer(svg, 'pointermove', 35, 30);

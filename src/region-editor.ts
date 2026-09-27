@@ -207,6 +207,7 @@ export function mountRegionEditor(container: HTMLElement, options: RegionEditorO
 
   /** Takes the regions as the plugin now reads them, keeping the selection when it still exists. */
   const applyRegions = (next: Region[]) => {
+    if (JSON.stringify(next) === JSON.stringify(regions)) return;
     regions.splice(0, regions.length, ...next);
     if (!regionById(selectedId)) selectedId = undefined;
     renderAll();
