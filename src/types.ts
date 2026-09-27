@@ -25,12 +25,20 @@ export interface RegionEditorOptions {
  /** Asks the owner, then deletes. False when the owner cancelled. */
  onDelete?(region: Region): Promise<boolean>;
  onOpenArticle?: () => void;
+ onDuplicate?(region: Region): Promise<Region>;
+ onInsert?(region: Region): void;
+ /** The name of the note an insert would go into, or undefined when no note is open. */
+ insertTarget?(): string | undefined;
+ /** What a region dragged from the list drops into a note as. */
+ dragText?(region: Region): string;
  /** Fills the selected region's row in the list. */
  renderDetails?(region: Region, el: HTMLElement): void;
 }
 export interface RegionEditorHandle {
  destroy(): void;
  select(id: string): void;
+ /** Takes the regions as the plugin now reads them, after a change made outside the editor. */
+ setRegions(regions: Region[]): void;
  /** Discards a drawing in progress. False when there was nothing to discard. */
  cancel(): boolean;
  /** Redraws the selected region's details, after its note changed. */

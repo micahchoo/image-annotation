@@ -89,3 +89,17 @@ export function freeName(title: string, taken: (name: string) => boolean): strin
   if (!taken(base)) return base;
   for (let n = 1; ; n++) if (!taken(`${base} ${n}`)) return `${base} ${n}`;
 }
+
+/** The start of what the owner wrote in a region note: no properties, no crop block, one line, cut at a word. */
+export function excerpt(text: string, length = 160): string {
+  const body = text.replace(/^---\n[\s\S]*?\n---\n?/, '').replace(new RegExp(`\`\`\`${CROP_LANGUAGE}\\n\`\`\`\\n?`), '');
+  const line = body.replace(/\s+/g, ' ').trim();
+  if (line.length <= length) return line;
+  const cut = line.slice(0, length - 1);
+  return `${cut.slice(0, cut.lastIndexOf(' ') > 0 ? cut.lastIndexOf(' ') : cut.length)}…`;
+}
+
+/** Where an embed goes on the cursor's line: at the cursor when the line is empty, else on a new line after it. */
+export function embedInsertion(line: string, ch: number, embed: string): { ch: number; text: string } {
+  return line.trim() ? { ch: line.length, text: `\n${embed}` } : { ch, text: embed };
+}

@@ -1,0 +1,140 @@
+import { FuzzySuggestModal, ItemView, TFile, type App, type ViewStateResult, type WorkspaceLeaf } from 'obsidian';
+import type { ImageRef, Region, RegionEditorHandle } from './types';
+import type ImageAnnotationPlugin from './main';
+import { mountRegionEditor } from './region-editor';
+import { excerpt } from './region-note';
+import { ROOT } from './store';
+
+export const EDITOR_VIEW = 'image-annotation-editor';
+/** What a tab remembers across a restart: the image, where it came from, and the selected region. */
+export interface EditorState { path: string; articlePath?: string; originalUrl?: string; selectedId?: string }
+
+const nameOf = (path: string) => path.split('/').pop()!.replace(/\.md$/, '');
+
+/** Asks which note an image came from, when several embed it. Escape answers "none". */
+class SourcePicker extends FuzzySuggestModal<string | null> {
+  private answered = false;
+  constructor(app: App, private paths: string[], private answer: (path: string | undefined) => void) { super(app); this.setPlaceholder('Which note did this image come from?'); }
+  getItems() { return [...this.paths, null]; }
+  getItemText(path: string | null) { return path === null ? 'No source note' : path.replace(/\.md$/, ''); }
+  onChooseItem(path: string | null) { this.answered = true; this.answer(path ?? undefined); }
+  // Obsidian closes the modal before it reports the choice; wait a turn so a choice wins.
+  onClose() { window.setTimeout(() => { if (!this.answered) this.answer(undefined); }, 0); }
+}
+
+/**
+ * The editor as a tab: the image on the left of the workspace, and a region note opened beside
+ * it, so the owner draws and writes at once. A modal could be moved but never let go of the rest
+ * of Obsidian.
+ */
+export class ImageEditorView extends ItemView {
+  private state?: EditorState;
+  private handle?: RegionEditorHandle;
+  /** The image as its regions record it. Its source note is settled once, then reused. */
+  private image?: ImageRef;
+  private sourceSettled = false;
+  /** The leaf beside this one where region notes open, reused while it stays open. */
+  private noteLeaf?: WorkspaceLeaf;
+
+  constructor(leaf: WorkspaceLeaf, private plugin: ImageAnnotationPlugin) { super(leaf); }
+
+  getViewType() { return EDITOR_VIEW; }
+  getIcon() { return 'scan'; }
+  getDisplayText() {
+    if (!this.image) return 'Image editor';
+    if (this.image.articlePath) return `Image in ${nameOf(this.image.articlePath)}`;
+    return this.image.path.startsWith(`${ROOT}/`) ? 'Image editor' : nameOf(this.image.path);
+  }
+  getState(): Record<string, unknown> { return { ...this.state }; }
+  get imagePath() { return this.state?.path; }
+
+  async setState(state: unknown, result: ViewStateResult): Promise<void> {
+    const next = state as EditorState;
+    const sameImage = this.handle && next.path === this.state?.path;
+    this.state = next;
+    if (sameImage) { if (next.selectedId) this.handle!.select(next.selectedId); }
+    else await this.mount();
+    await super.setState(state, result);
+  }
+
+  /** Takes the regions as the store now reads them, and redraws the selected row. */
+  refresh() {
+    if (!this.handle || !this.state) return;
+    this.handle.setRegions(this.plugin.store.regionsForImage(this.state.path));
+    this.handle.refresh();
+  }
+
+  async onClose() { this.handle?.destroy(); this.handle = undefined; }
+
+  private async mount() {
+    this.handle?.destroy(); this.handle = undefined; this.contentEl.empty();
+    const state = this.state;
+    if (!state) return;
+    const { store } = this.plugin;
+    const url = this.plugin.resourceUrl(state.path);
+    if (!url) { this.contentEl.createEl('p', { cls: 'ia-error', text: `The image “${state.path}” is not in this vault.` }); return; }
+    this.image = { path: state.path, ...(state.articlePath ? { articlePath: state.articlePath } : {}), ...(state.originalUrl ? { originalUrl: state.originalUrl } : {}) };
+    this.sourceSettled = !!state.articlePath;
+    const size = await this.plugin.imageSize(url);
+    this.contentEl.addClass('image-annotation-view');
+    this.handle = mountRegionEditor(this.contentEl, {
+      source: { ...this.image, ...size }, imageUrl: url, regions: store.regionsForImage(state.path), selectedId: state.selectedId,
+      onCreate: async (geometry, title) => { const region = await store.create(await this.settledImage(), geometry, title); this.plugin.regionsChanged(region.notePath); return region; },
+      onOpenNote: (region) => this.plugin.run(() => this.openBeside(region)),
+      onUpdate: async (region, geometry, title) => {
+        let updated = region;
+        if (title !== region.title) updated = await store.rename(region.id, title);
+        if (JSON.stringify(geometry) !== JSON.stringify(region.geometry)) updated = await store.setShape(region.id, geometry);
+        this.plugin.regionsChanged(updated.notePath); return updated;
+      },
+      onDelete: (region) => this.plugin.deleteRegion(region),
+      onDuplicate: async (region) => { const copy = await store.duplicate(region.id); this.plugin.regionsChanged(copy.notePath); return copy; },
+      onInsert: (region) => this.plugin.run(() => this.plugin.insertRegion(region)),
+      insertTarget: () => this.plugin.insertTarget(),
+      dragText: (region) => this.plugin.embedText(region),
+      renderDetails: (region, el) => this.renderDetails(region, el),
+      onOpenArticle: this.image.articlePath ? () => this.plugin.run(() => this.plugin.openArticle(this.image!)) : undefined,
+    });
+  }
+
+  /** What the row of the selected region shows: the start of its text, and the notes it is used in. */
+  private renderDetails(region: Region, el: HTMLElement) {
+    const text = el.createDiv({ cls: 'region-editor__excerpt' });
+    const file = this.app.vault.getAbstractFileByPath(region.notePath);
+    if (file instanceof TFile) this.plugin.run(async () => {
+      const start = excerpt(await this.app.vault.cachedRead(file));
+      text.setText(start || 'Nothing written yet. Open the note to write about this region.');
+      text.toggleClass('is-empty', !start);
+    });
+    const used = this.plugin.linkingNotes(region.notePath);
+    el.createDiv({ cls: 'region-editor__used-heading', text: used.length ? 'Used in' : 'Not used in a note yet.' });
+    for (const path of used) {
+      const link = el.createEl('a', { cls: 'internal-link region-editor__used', text: nameOf(path), href: '#' });
+      link.addEventListener('click', (event) => { event.preventDefault(); this.plugin.run(() => this.app.workspace.openLinkText(path, '', 'tab')); });
+    }
+  }
+
+  /** Opens a region note in a split beside the editor, reusing that split while it stays open. */
+  private async openBeside(region: Region) {
+    const file = this.app.vault.getAbstractFileByPath(region.notePath);
+    if (!(file instanceof TFile)) throw new Error(`The region note “${region.notePath}” is missing.`);
+    const open = this.noteLeaf && this.app.workspace.getLeavesOfType('markdown').includes(this.noteLeaf);
+    if (!open) this.noteLeaf = this.app.workspace.createLeafBySplit(this.leaf, 'vertical');
+    await this.noteLeaf!.openFile(file);
+    this.app.workspace.setActiveLeaf(this.noteLeaf!, { focus: true });
+  }
+
+  /**
+   * The image with its source note, found the first time a region is saved: from the note the
+   * editor was opened from, another region of the image, the one note that embeds it, or the
+   * owner's answer when several do. "No source note" is an answer too, kept until the tab closes.
+   */
+  private async settledImage(): Promise<ImageRef> {
+    if (this.sourceSettled) return this.image!;
+    const answer = this.plugin.store.sourceNoteOf(this.image!.path);
+    const articlePath = answer.choose ? await new Promise<string | undefined>((resolve) => new SourcePicker(this.app, answer.choose!, resolve).open()) : answer.known;
+    this.sourceSettled = true;
+    if (articlePath) { this.image = { ...this.image!, articlePath }; this.state = { ...this.state!, articlePath }; }
+    return this.image!;
+  }
+}

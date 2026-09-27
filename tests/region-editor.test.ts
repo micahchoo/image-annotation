@@ -37,6 +37,7 @@ function mount(regions: Region[] = [], extra: Partial<RegionEditorOptions> = {})
     onOpenNote: vi.fn(),
     onUpdate: vi.fn(async (r: Region, geometry: Geometry, title: string) => ({ ...r, geometry, title })),
     onDelete: vi.fn(async () => true),
+    onDuplicate: vi.fn(async (r: Region) => region('copy', `${r.title} 1`, r.geometry)),
     renderDetails: vi.fn((r: Region, el: HTMLElement) => { el.textContent = `details of ${r.title}`; }),
     ...extra,
   };
@@ -170,7 +171,7 @@ describe('the region list', () => {
   it('offers the region’s actions on right-click, with delete last', () => {
     mount([region('a', 'Eyes')], { onOpenArticle: vi.fn() });
     items()[0].dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
-    expect(menus.at(-1)!.titles).toEqual(['Rename', 'Open region note', 'Redraw shape', 'Open source note', 'Delete region']);
+    expect(menus.at(-1)!.titles).toEqual(['Rename', 'Duplicate', 'Open region note', 'Redraw shape', 'Open source note', 'Delete region']);
   });
 
   it('offers the same menu on the shape in the image', () => {
@@ -190,6 +191,60 @@ describe('the region list', () => {
     mount([region('a', 'Eyes')], { selectedId: 'a' });
     q<HTMLButtonElement>('.region-editor__open-note').click();
     expect(options.onOpenNote).toHaveBeenCalledWith(expect.objectContaining({ id: 'a' }));
+  });
+});
+
+describe('putting a region into writing', () => {
+  it('offers to insert into the note the owner was writing in, by its name', () => {
+    mount([region('a', 'Eyes')], { selectedId: 'a', insertTarget: () => 'Essay', onInsert: vi.fn() });
+    const insert = q<HTMLButtonElement>('.region-editor__insert');
+    expect(insert.textContent).toBe('Insert in Essay');
+    insert.click();
+    expect(options.onInsert).toHaveBeenCalledWith(expect.objectContaining({ id: 'a' }));
+  });
+
+  it('has no insert button when no note is open', () => {
+    mount([region('a', 'Eyes')], { selectedId: 'a', insertTarget: () => undefined, onInsert: vi.fn() });
+    expect(host.querySelector('.region-editor__insert')).toBeNull();
+  });
+
+  it('lets a region be dragged from the list as its embed', () => {
+    mount([region('a', 'Eyes')], { dragText: (r) => `![[${r.title}]]` });
+    const title = items()[0].querySelector<HTMLElement>('.region-editor__item-title')!;
+    expect(title.draggable).toBe(true);
+    const event = new DragEvent('dragstart', { bubbles: true });
+    const data = new DataTransfer(); Object.defineProperty(event, 'dataTransfer', { value: data });
+    title.dispatchEvent(event);
+    expect(data.getData('text/plain')).toBe('![[Eyes]]');
+  });
+});
+
+describe('duplicating', () => {
+  it('hands the region to the plugin and selects the copy', async () => {
+    mount([region('a', 'Eyes')], { onDuplicate: vi.fn(async (r: Region) => region('b', `${r.title} 1`, r.geometry)) });
+    items()[0].dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    menus.at(-1)!.click('Duplicate'); await flush();
+    expect(items().map((i) => i.textContent?.slice(0, 6))).toEqual(['Eyes', 'Eyes 1']);
+    expect(items()[1].classList.contains('is-selected')).toBe(true);
+  });
+});
+
+describe('changes made outside the editor', () => {
+  it('takes a new list of regions and keeps the selection', () => {
+    mount([region('a', 'Eyes'), region('b', 'Lips')], { selectedId: 'b' });
+    handle!.setRegions([region('b', 'Upper lip'), region('c', 'Nose')]);
+    expect(items().map((i) => i.querySelector('.region-editor__item-title')!.textContent)).toEqual(['Upper lip', 'Nose']);
+    expect(items()[0].classList.contains('is-selected')).toBe(true);
+    expect(host.querySelectorAll('.region-editor__region')).toHaveLength(2);
+  });
+
+  it('waits until a drag ends before it redraws', async () => {
+    const eyes = region('a', 'Eyes'); const svg = mount([eyes], { selectedId: 'a' });
+    pointer(q('.region-editor__region'), 'pointerdown', 25, 25); pointer(svg, 'pointermove', 35, 30);
+    handle!.setRegions([region('a', 'Renamed')]);
+    expect(items()[0].textContent).toContain('Eyes');
+    pointer(svg, 'pointerup', 35, 30); await flush();
+    expect(items()[0].textContent).toContain('Renamed');
   });
 });
 

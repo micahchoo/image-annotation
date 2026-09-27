@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatShape, freeName, newRegionNote, parseShape, readRegion } from '../src/region-note';
+import { embedInsertion, excerpt, formatShape, freeName, newRegionNote, parseShape, readRegion } from '../src/region-note';
 
 describe('the shape property', () => {
   it('writes a rectangle and a polygon so a person can read them, and reads them back', () => {
@@ -84,5 +84,29 @@ describe('naming a region note', () => {
   it('replaces characters a note name cannot hold', () => {
     expect(freeName('Eyes: left/right?', () => false)).toBe('Eyes- left-right-');
     expect(freeName('   ', () => false)).toBe('Untitled region');
+  });
+});
+
+describe('the start of what the owner wrote', () => {
+  it('skips the properties and the crop block, and joins the lines', () => {
+    expect(excerpt('---\nshape: "rect 0 0 1 1"\n---\n```image-region\n```\n\nThe eyes\nlook away.\n')).toBe('The eyes look away.');
+  });
+
+  it('is empty when nothing is written yet', () => {
+    expect(excerpt('---\nshape: "rect 0 0 1 1"\n---\n```image-region\n```\n\n')).toBe('');
+  });
+
+  it('stops at a word, with an ellipsis', () => {
+    expect(excerpt(`${'word '.repeat(60)}`, 22)).toBe('word word word word…');
+  });
+});
+
+describe('where an inserted embed goes', () => {
+  it('at the cursor, on an empty line', () => {
+    expect(embedInsertion('', 0, '![[Eyes]]')).toEqual({ ch: 0, text: '![[Eyes]]' });
+  });
+
+  it('on a new line after the cursor’s line, when that line has text', () => {
+    expect(embedInsertion('Start.', 0, '![[Eyes]]')).toEqual({ ch: 6, text: '\n![[Eyes]]' });
   });
 });

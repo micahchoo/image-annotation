@@ -1,43 +1,58 @@
 # Image Annotation guide
 
-## Start from a paragraph
+## Regions are notes
 
-Place the cursor in an ordinary text paragraph, or select text within it.
-Run **Image Annotation: Attach an image region to this paragraph**.
-Choose a saved region or draw a new one. Write a caption and select **Attach**.
+A region is a part of an image, and each region is one note.
+The note's name is the region's title. Its properties hold the image, the source note, and the shape.
+Its body starts with the crop block, then holds what you write.
 
-The plugin adds an Obsidian block ID to the paragraph. Existing block IDs remain unchanged.
-For lists, tables, headings, and code blocks, attach to the whole note instead.
+Rename the note, and the region is renamed. Delete the note, and the region is deleted.
+Obsidian updates links in both cases, as it does for any note.
 
-## Preview controls
+## Put a region into your writing
 
-- **Open region** opens the image with the region selected.
-- **Open note** opens the attached note or paragraph.
-- **Source note** opens the note that contains the original image.
-- **Edit caption** opens the caption file.
-- **Collapse preview** hides the image and caption beneath the region title.
-- **Show image and caption** keeps the preview expanded.
+Embed the region note: `![[Eyes]]`. The embed shows the crop and your text.
+A plain link, `[[Eyes]]`, shows the crop when you hover over it.
 
-Previews work in Reading view and Live Preview.
-If a note contains duplicate references, Live Preview offers a line picker when it cannot identify the clicked occurrence.
-Choose the line whose display you want to change. Reading view identifies the occurrence directly.
+There are four ways to add the embed:
+
+- In the editor, select the region, then select **Insert in <note>**. The embed goes on a new line at the cursor of the note you last wrote in.
+- Drag the region's name from the editor's list into a note.
+- Run **Image Annotation: Insert image region** in a note and choose the region.
+- Type `![[` and the region's name.
+
+To see every note that uses a region, look at the region note's backlinks, or at **Used in** in the editor.
+
+## Say something different about the same part
+
+A region has one text. To write something different about the same part of an image, duplicate the region.
+Right-click it and select **Duplicate**. The copy has the same image and shape, and no text.
+
+## The source note
+
+The `source` property links to the note the image came from. The plugin fills it in when it can:
+
+1. From the note you right-clicked the image in.
+2. From another region of the same image.
+3. From the one note that embeds the image in its text.
+
+When several notes embed the image, the plugin asks which one it came from, once per editor tab.
+When it cannot tell, `source` stays empty. Fill it in yourself; the property field suggests notes.
+
+A web image is an exception. The note embeds the web address, not the local copy, so rule 3 cannot find it.
 
 ## Edit a region
 
-Run **Image Annotation: Browse image regions** and choose a region.
-The editor opens with the region selected.
+Run **Image Annotation: Browse image regions** and choose a region, or select the button on its crop.
+The editor opens in a tab with the region selected.
 
 - To change the shape, drag the region or one of its handles. The change saves when you release the pointer.
 - To rename the region, double-click its name in the list, or press F2. Press Enter to save.
 - To draw the shape again, right-click the region and select **Redraw shape**.
 
-The region keeps its note attachments.
-
 To delete a region, select it and press Delete, or right-click it and select **Delete region**.
-A dialog asks you to confirm. Deletion removes the region and its attachments from the index.
-Caption files remain in the vault.
-In the dialog, turn on **Also remove its previews from notes** to remove its fenced previews too.
-Surrounding writing and caption links remain unchanged.
+A dialog tells you how many notes link to it. The region note goes to the trash, following Obsidian's trash setting.
+Links to it stay, and show as unresolved.
 
 ## Editor keys
 
@@ -54,50 +69,38 @@ Surrounding writing and caption links remain unchanged.
 
 Ctrl + scroll also zooms.
 
-Run **Image Annotation: Remove unavailable references** to review notes with broken region previews and remove those previews.
-
 ## Clean up snapshots
 
 Run **Image Annotation: Clean up unused image snapshots** to review unused downloads and move them to trash.
-The command checks again before removal. It keeps snapshots used by regions, captions, notes, or canvases.
+The command checks again before removal. It keeps snapshots used by regions, notes, or canvases.
 Open Markdown editor text also protects images that have not yet been saved.
-Close image editors before cleanup. Local images outside the snapshot folder are not candidates.
-
-## Captions and links
-
-Each attachment has a Markdown caption file. Edit the text between its two comment markers.
-The links above the markers identify the image, source note, and attached note.
-Captions support normal Markdown and note links. The caption field has no link autocomplete.
-
-A note can contain several regions. A region can attach to several notes, each with a separate caption.
-When the plugin is disabled, caption files and their links remain readable. Interactive previews require the plugin.
+Close the editor tabs before cleanup. Local images outside the snapshot folder are not candidates.
 
 ## Storage and sync
 
-The plugin stores annotations in this folder:
+Region notes go in the folder set in **Settings → Image Annotation → Region folder**, `Regions` by default.
+You can move a region note to any folder later.
+
+The plugin also uses this folder:
 
 ```text
 Image Annotation/
-  index.json
-  Captions/
-  Media/
+  index.json   a copy of the regions, for Image Graph
+  Media/       local copies of web images
 ```
 
-The index stores region shapes, image paths, and note attachments. Captions stay in Markdown files.
-Web images become local copies, named with a hash of their contents. Local images stay at their original paths.
-Keep the index, captions, and images together in backups and sync.
+The region notes are the record. The plugin rewrites `index.json` from them, so you do not need to keep it.
+Each region is its own file, so sync merges changes to different regions without conflict.
 
-Do not rename the `Image Annotation` folder. Rename other notes and images inside Obsidian while the plugin is enabled.
-Obsidian's link-update preference controls changes to links within caption files.
-Changes outside Obsidian can require manual path repair. Changes to an image can invalidate a region's position.
+A copy of a region note made with **Make a copy** becomes a separate region with its own `region_id`.
 
-Avoid simultaneous annotation edits on multiple devices. The plugin detects conflicting index changes but does not merge them.
-If a conflict occurs, let sync finish, reload the plugin, and retry the edit.
+Rename images inside Obsidian while the plugin is enabled, so the `image` property follows.
+Changes to an image's content can invalidate a region's shape.
 
 ## Web images and privacy
 
 The plugin downloads a web image only when you choose it for annotation.
-The image website receives that request. The plugin does not upload notes, captions, or annotation data.
+The image website receives that request. The plugin does not upload notes or annotation data.
 There are no accounts, telemetry, or remote processing services.
 
 Web images must have a direct image URL. Supported formats are PNG, JPEG, WebP, GIF, BMP, and AVIF.
@@ -105,3 +108,9 @@ The plugin first asks the server for the image size and rejects declared sizes a
 If the server omits or rejects that request, the plugin checks the downloaded bytes instead.
 This fallback does not cap network transfer or peak memory use.
 Local SVG images also work. Video and audio annotation are not supported.
+
+## Upgrading from 0.1
+
+Version 0.2 replaces captions and attachments with region notes. Old data is not converted.
+Before its first write, the plugin copies the old index to `Image Annotation/index-0.1.json`.
+Old caption files stay in the vault as ordinary notes. Old previews show as plain code blocks.

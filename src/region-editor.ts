@@ -7,8 +7,8 @@ const SVG_NS = 'http://www.w3.org/2000/svg';
 const CLOSE_REACH = 8;
 /** Screen pixels a pointer must travel before a press on a shape becomes a move. */
 const DRAG_THRESHOLD = 3;
-/** The viewport's largest height. Keep equal to `.region-editor__viewport` max-height in styles.css. */
-const VIEWPORT_HEIGHT = '68vh';
+/** The viewport's height: it is a size container in styles.css, so the image fits whatever holds the editor. */
+const VIEWPORT_HEIGHT = '100cqh';
 
 type Mode = 'select' | 'rect' | 'polygon';
 const HINTS: Record<Mode, string> = {
@@ -117,6 +117,8 @@ export function mountRegionEditor(container: HTMLElement, options: RegionEditorO
   let redrawing: Region | undefined;
   let drag: { region: Region; handle?: number; from: Point; screen: Point; geometry: Geometry; moved: boolean } | undefined;
   let saving = false;
+  /** Regions handed over while a drag or a save was under way; applied when it ends. */
+  let pending: Region[] | undefined;
   let zoom = 1;
   let destroyed = false;
   const cleanups: Array<() => void> = [];
@@ -193,7 +195,7 @@ export function mountRegionEditor(container: HTMLElement, options: RegionEditorO
       redrawing = undefined; resetDrawing(); renderAll(); setMode('select'); select(saved, 'none');
       setStatus(target ? `Saved “${saved.title}”.` : `Saved “${saved.title}”. Its note is ${saved.notePath}.`);
     } catch (error) { input.disabled = false; note.textContent = failure('save the region', error); note.classList.add('is-error'); }
-    finally { saving = false; }
+    finally { saving = false; settle(); }
   };
   const finishPolygon = () => {
     const geometry = normalizePolygon(polygonPoints);
@@ -202,6 +204,14 @@ export function mountRegionEditor(container: HTMLElement, options: RegionEditorO
     drawShape(drawingShape, geometry); svg.append(drawingShape);
     askForName(geometry);
   };
+
+  /** Takes the regions as the plugin now reads them, keeping the selection when it still exists. */
+  const applyRegions = (next: Region[]) => {
+    regions.splice(0, regions.length, ...next);
+    if (!regionById(selectedId)) selectedId = undefined;
+    renderAll();
+  };
+  const settle = () => { if (pending && !drag && !saving) { const next = pending; pending = undefined; applyRegions(next); } };
 
   // Selection and the list ------------------------------------------------
 
@@ -227,10 +237,19 @@ export function mountRegionEditor(container: HTMLElement, options: RegionEditorO
   const fillDetails = (region: Region, details: HTMLElement) => {
     const notes = element('div', 'region-editor__notes');
     options.renderDetails?.(region, notes);
+    const actions = element('div', 'region-editor__actions');
     const open = element('button', 'region-editor__open-note');
-    open.type = 'button'; open.textContent = 'Open region note';
+    open.type = 'button'; open.textContent = 'Open note';
     on(open, 'click', () => options.onOpenNote(region));
-    details.append(notes, open);
+    actions.append(open);
+    const target = options.onInsert && options.insertTarget?.();
+    if (target) {
+      const insert = element('button', 'region-editor__insert mod-cta');
+      insert.type = 'button'; insert.textContent = `Insert in ${target}`;
+      on(insert, 'click', () => options.onInsert?.(region));
+      actions.append(insert);
+    }
+    details.append(notes, actions);
   };
   const renderAll = () => {
     for (const node of svg.querySelectorAll('.region-editor__region')) node.remove();
@@ -261,6 +280,10 @@ export function mountRegionEditor(container: HTMLElement, options: RegionEditorO
     const row = element('div', 'region-editor__item-row');
     const title = element('button', 'region-editor__item-title');
     title.type = 'button'; title.textContent = region.title || 'Untitled region';
+    if (options.dragText) {
+      title.draggable = true;
+      on(title, 'dragstart', ((event: DragEvent) => { event.dataTransfer?.setData('text/plain', options.dragText!(current())); }) as EventListener);
+    }
     const more = iconButton('more-horizontal', 'More options', 'region-editor__more');
     row.append(title, more);
     const details = element('div', 'region-editor__details'); details.hidden = true;
@@ -283,7 +306,7 @@ export function mountRegionEditor(container: HTMLElement, options: RegionEditorO
       regions[regions.findIndex((candidate) => candidate.id === saved.id)] = saved;
       setStatus(`Saved “${saved.title}”.`);
     } catch (error) { setStatus(failure(`save ${what}`, error)); }
-    finally { saving = false; if (!destroyed) renderAll(); }
+    finally { saving = false; if (!destroyed) { renderAll(); settle(); } }
   };
   /** Renames in place, as the file explorer does: Enter or leaving the field saves, Escape restores. */
   const rename = (region: Region) => {
@@ -307,6 +330,17 @@ export function mountRegionEditor(container: HTMLElement, options: RegionEditorO
     }) as EventListener);
     on(input, 'blur', () => finish(true));
   };
+  const duplicate = async (region: Region) => {
+    if (!options.onDuplicate || saving) return;
+    saving = true; setStatus('Duplicating region…');
+    try {
+      const copy = await options.onDuplicate(region);
+      if (destroyed) return;
+      if (!regionById(copy.id)) regions.push(copy);
+      renderAll(); select(copy, 'scroll'); setStatus(`Made “${copy.title}”, with the same shape and nothing written yet.`);
+    } catch (error) { setStatus(failure('duplicate the region', error)); }
+    finally { saving = false; settle(); }
+  };
   const redraw = (region: Region) => {
     if (!options.onUpdate) return;
     redrawing = region; setMode(region.geometry.type);
@@ -320,11 +354,12 @@ export function mountRegionEditor(container: HTMLElement, options: RegionEditorO
       if (selectedId === region.id) selectedId = undefined;
       renderAll(); setStatus(`Deleted “${region.title}”.`);
     } catch (error) { setStatus(failure('delete the region', error)); }
-    finally { saving = false; }
+    finally { saving = false; settle(); }
   };
   const showMenu = (region: Region, event: MouseEvent) => {
     const menu = new Menu();
     if (options.onUpdate) menu.addItem((item) => item.setTitle('Rename').setIcon('pencil').onClick(() => rename(region)));
+    if (options.onDuplicate) menu.addItem((item) => item.setTitle('Duplicate').setIcon('copy').onClick(() => void duplicate(region)));
     menu.addItem((item) => item.setTitle('Open region note').setIcon('file-text').onClick(() => options.onOpenNote(region)));
     if (options.onUpdate) menu.addItem((item) => item.setTitle('Redraw shape').setIcon('square-dashed').onClick(() => redraw(region)));
     if (options.onOpenArticle) menu.addItem((item) => item.setTitle('Open source note').setIcon('file-text').onClick(() => options.onOpenArticle?.()));
@@ -374,8 +409,8 @@ export function mountRegionEditor(container: HTMLElement, options: RegionEditorO
   const endDrag = () => {
     if (!drag) return;
     const { region, geometry, moved } = drag; drag = undefined;
-    if (!moved) return;
-    if (!geometryIsUsable(geometry)) { setStatus('The region is too small. It was not changed.'); renderAll(); return; }
+    if (!moved) { settle(); return; }
+    if (!geometryIsUsable(geometry)) { setStatus('The region is too small. It was not changed.'); renderAll(); settle(); return; }
     void update(region, geometry, region.title, 'the shape');
   };
 
@@ -462,6 +497,7 @@ export function mountRegionEditor(container: HTMLElement, options: RegionEditorO
   return {
     destroy() { if (destroyed) return; destroyed = true; cleanups.splice(0).forEach((cleanup) => cleanup()); root.remove(); },
     cancel,
+    setRegions(next: Region[]) { if (destroyed) return; if (drag || saving) pending = next; else applyRegions(next); },
     refresh() { if (!destroyed) select(regionById(selectedId), 'none'); },
     select(id: string) { const region = regionById(id); if (!region) return; select(region, 'scroll'); itemFor(id)?.querySelector<HTMLElement>('.region-editor__item-title')?.focus(); },
   };

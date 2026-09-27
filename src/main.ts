@@ -1,16 +1,14 @@
-import { App, ButtonComponent, FuzzySuggestModal, MarkdownRenderChild, Menu, Modal, Notice, Plugin, Scope, TFile } from 'obsidian';
-import type { ImageRef, MediaSource, Region, RegionEditorHandle } from './types';
+import { App, ButtonComponent, type Editor, FuzzySuggestModal, MarkdownRenderChild, MarkdownView, Menu, Modal, Notice, Plugin, TFile, type WorkspaceLeaf } from 'obsidian';
+import type { ImageRef, Region } from './types';
 import { INDEX_PATH, ROOT, RegionStore } from './store';
-import { mountRegionEditor } from './region-editor';
-import { CROP_LANGUAGE } from './region-note';
+import { CROP_LANGUAGE, embedInsertion } from './region-note';
 import { renderCrop, type CropHost } from './crop-block';
 import { articleImages, ImageCandidate, imageSize, isImage, prepareImage } from './media';
 import { scanMediaCleanup, trashUnusedMedia, type MediaCleanupOptions } from './media-cleanup';
-import { makeMovable } from './modal-drag';
+import { EDITOR_VIEW, ImageEditorView, type EditorState } from './editor-view';
+import { DEFAULT_SETTINGS, keepFoldersFresh, SettingsTab, type Settings } from './settings';
 import { ensureFolder } from './folders';
 
-/** Where new region notes go. A setting in the next phase. */
-const REGION_FOLDER='Regions';
 /** A copy of a pre-0.2 index, kept once before the first cache write replaces it. Its regions had no notes. */
 const OLD_INDEX=`${ROOT}/index-0.1.json`;
 
@@ -25,18 +23,29 @@ class Picker<T> extends FuzzySuggestModal<T> {
 
 export default class ImageAnnotationPlugin extends Plugin implements CropHost {
  store!:RegionStore;
+ settings:Settings={...DEFAULT_SETTINGS};
+ /** The note the owner last wrote in: where Insert puts a region. */
+ private lastNote?:WorkspaceLeaf;
+ private detailsTimer:number|undefined;
  /** Crop blocks on screen, by the region note they draw, so a changed note redraws its crops. */
  private crops=new Map<string,Set<()=>void>>();
  private modals=new Set<Modal>();
  private imageMenus=new WeakMap<Menu,ImageCandidate>();
  private sizes=new Map<string,Promise<{width:number;height:number}>>();
  private indexTimer:number|undefined;
- /** Where the owner last dragged the editor, so the next one opens there. */
- editorOffset={x:0,y:0};
  async onload(){
-  this.store=new RegionStore(this.app,()=>REGION_FOLDER);
+  this.settings={...DEFAULT_SETTINGS,...(await this.loadData() as Partial<Settings>|null)};
+  this.store=new RegionStore(this.app,()=>this.settings.regionFolder);
+  const settingsTab=new SettingsTab(this.app,this);this.addSettingTab(settingsTab);
+  keepFoldersFresh(this.app,settingsTab,ref=>this.registerEvent(ref));
+  this.registerView(EDITOR_VIEW,leaf=>new ImageEditorView(leaf,this));
+  this.registerEvent(this.app.workspace.on('active-leaf-change',leaf=>{if(leaf?.view instanceof MarkdownView){this.lastNote=leaf;this.detailsChanged();}}));
   this.addCommand({id:'annotate-image',name:'Annotate an image',callback:()=>this.chooseImage()});
   this.addCommand({id:'browse-regions',name:'Browse image regions',callback:()=>this.chooseRegion()});
+  this.addCommand({id:'insert-region',name:'Insert image region',editorCallback:(editor,view)=>{
+   const regions=this.store.allRegions();if(!regions.length){new Notice('There are no regions yet. Annotate an image first.');return;}
+   new Picker(this.app,regions,r=>`${r.title} · ${nameOf(r.source.articlePath??r.source.path)}`,r=>this.placeEmbed(editor,this.embedText(r,view.file?.path)),'Choose a region to insert').open();
+  }});
   this.addCommand({id:'clean-unused-snapshots',name:'Clean up unused image snapshots',callback:()=>this.run(()=>this.reviewUnusedMedia())});
   this.addRibbonIcon('scan','Annotate an image',()=>this.chooseImage());
   this.registerEvent(this.app.workspace.on('file-menu',(menu,file)=>{
@@ -67,13 +76,14 @@ export default class ImageAnnotationPlugin extends Plugin implements CropHost {
   // The metadata cache holds every note's properties only once the layout is ready.
   this.app.workspace.onLayoutReady(()=>this.run(async()=>{
    await this.store.load();this.regionsChanged();
-   this.registerEvent(this.app.metadataCache.on('changed',file=>this.run(async()=>{if(await this.store.noteChanged(file))this.regionsChanged(file.path);})));
+   // Any note can change what a region row shows: its own text, or a new embed of it elsewhere.
+   this.registerEvent(this.app.metadataCache.on('changed',file=>this.run(async()=>{if(await this.store.noteChanged(file))this.regionsChanged(file.path);else this.detailsChanged();})));
    this.registerEvent(this.app.vault.on('delete',file=>{if(this.store.noteRemoved(file.path))this.regionsChanged(file.path);}));
    this.registerEvent(this.app.vault.on('rename',(file,oldPath)=>this.run(async()=>{if(file instanceof TFile&&await this.store.noteRenamed(file,oldPath))this.regionsChanged(file.path);})));
   }));
   this.register(()=>window.clearTimeout(this.indexTimer));
  }
- onunload(){for(const modal of this.modals)modal.close();this.modals.clear();this.crops.clear();}
+ onunload(){for(const modal of this.modals)modal.close();this.modals.clear();this.crops.clear();window.clearTimeout(this.detailsTimer);}
  private addImageMenuItem(menu:Menu,candidate:ImageCandidate){
   const previous=this.imageMenus.get(menu);
   if(!previous||candidate.articlePath)this.imageMenus.set(menu,candidate);
@@ -81,9 +91,11 @@ export default class ImageAnnotationPlugin extends Plugin implements CropHost {
   menu.addItem(item=>item.setTitle('Annotate image').setIcon('scan').onClick(()=>this.run(()=>this.openImage(this.imageMenus.get(menu)!))));
  }
  run(action:()=>Promise<unknown>){void action().catch(e=>new Notice(`Image Annotation: ${message(e)}`,8000));}
- /** Redraws the crops of one region note, or of all when no path is given, and refreshes the index. */
+ private editors(){return this.app.workspace.getLeavesOfType(EDITOR_VIEW).map(leaf=>leaf.view).filter((view):view is ImageEditorView=>view instanceof ImageEditorView);}
+ /** Redraws the crops of one region note, or of all when no path is given, the open editors, and the index. */
  regionsChanged(path?:string){
   for(const [notePath,draws] of this.crops)if(!path||notePath===path)for(const draw of draws)draw();
+  for(const editor of this.editors())editor.refresh();
   window.clearTimeout(this.indexTimer);this.indexTimer=window.setTimeout(()=>this.run(()=>this.writeIndex()),500);
  }
  /** `index.json` is a cache for Image Graph. The region notes are the record; this file only mirrors them. */
@@ -99,6 +111,11 @@ export default class ImageAnnotationPlugin extends Plugin implements CropHost {
   if(isOldIndex(current)&&!this.app.vault.getAbstractFileByPath(OLD_INDEX))await this.app.vault.copy(file,OLD_INDEX);
   await this.app.vault.modify(file,text);
  }
+ /** The selected row reads the note's text and backlinks; redraw it soon after any note changes. */
+ detailsChanged(){
+  window.clearTimeout(this.detailsTimer);
+  this.detailsTimer=window.setTimeout(()=>{for(const editor of this.editors())editor.refresh();},200);
+ }
  track(modal:Modal){this.modals.add(modal);modal.open();}
  untrack(modal:Modal){this.modals.delete(modal);}
  regionAt(notePath:string){return this.store.regionAt(notePath);}
@@ -112,18 +129,51 @@ export default class ImageAnnotationPlugin extends Plugin implements CropHost {
  openRegion(id:string){this.run(async()=>{
   const region=this.store.getRegion(id);if(!region){new Notice('This region could not be found. Its note may have been deleted.');return;}
   const url=this.resourceUrl(region.source.path);if(!url){new Notice(`The image “${region.source.path}” is not in this vault.`);return;}
-  this.showEditor({...region.source,...await this.imageSize(url)},id);
+  await this.showEditor({...region.source,selectedId:id});
  });}
- async openNote(region:Region){await this.app.workspace.openLinkText(region.notePath,'',true);}
  async openArticle(source:ImageRef){await this.app.workspace.openLinkText(source.articlePath??source.path,'',true);}
- showEditor(source:MediaSource,selectedId?:string){
-  if(!this.resourceUrl(source.path)){new Notice('The source image is missing. Restore it to its recorded vault path.');return;}
-  this.track(new ImageModal(this,source,selectedId));
+ /** Opens the image in an editor tab, or brings its open tab forward. */
+ async showEditor(state:EditorState){
+  if(!this.resourceUrl(state.path)){new Notice('The source image is missing. Restore it to its recorded vault path.');return;}
+  const open=this.app.workspace.getLeavesOfType(EDITOR_VIEW).find(leaf=>leaf.view instanceof ImageEditorView&&leaf.view.imagePath===state.path);
+  const leaf=open??this.app.workspace.getLeaf('tab');
+  await leaf.setViewState({type:EDITOR_VIEW,state:{...state},active:true});
+  await this.app.workspace.revealLeaf(leaf);
+ }
+ /** The name of the note Insert would write into, while that note is still open. */
+ insertTarget(){const view=this.lastNote?.view;return view instanceof MarkdownView&&view.file?view.file.basename:undefined;}
+ /** Puts a region's embed at the cursor of the note the owner last wrote in. */
+ async insertRegion(region:Region){
+  const view=this.lastNote?.view;
+  if(!(view instanceof MarkdownView)||!view.file)throw new Error('Open the note you want to insert into, then try again.');
+  this.placeEmbed(view.editor,this.embedText(region,view.file.path));
+  new Notice(`Inserted “${region.title}” into ${view.file.basename}.`);
+ }
+ /** Writes an embed on its own line at the cursor, and leaves the cursor after it. */
+ private placeEmbed(editor:Editor,embed:string){
+  const cursor=editor.getCursor(),at=embedInsertion(editor.getLine(cursor.line),cursor.ch,embed);
+  editor.replaceRange(at.text,{line:cursor.line,ch:at.ch});
+  const lines=at.text.split('\n');
+  editor.setCursor({line:cursor.line+lines.length-1,ch:(lines.length>1?0:at.ch)+lines[lines.length-1].length});
+ }
+ /** A region as writing embeds it: `![[Eyes]]`, as short as the link can be from `from`. */
+ embedText(region:Region,from=''){
+  const file=this.app.vault.getAbstractFileByPath(region.notePath);
+  return `![[${file instanceof TFile?this.app.metadataCache.fileToLinktext(file,from,true):region.title}]]`;
+ }
+ /** The notes that embed or link a region note, itself excluded. */
+ linkingNotes(notePath:string){return Object.entries(this.app.metadataCache.resolvedLinks).filter(([from,links])=>from!==notePath&&links[notePath]).map(([from])=>from).sort();}
+ async deleteRegion(region:Region):Promise<boolean>{
+  const confirmed=await new Promise<boolean>(resolve=>this.track(new DeleteRegionModal(this,region,this.linkingNotes(region.notePath).length,resolve)));
+  if(!confirmed)return false;
+  await this.store.remove(region.id);this.regionsChanged(region.notePath);
+  return true;
  }
  /** Opens the editor on an image. Image Graph calls this. */
  async openImage(candidate:ImageCandidate){
   new Notice(/^https?:/.test(candidate.value)?'Saving an image snapshot…':'Opening image…',2000);
-  this.showEditor(await prepareImage(this.app,candidate));
+  const source=await prepareImage(this.app,candidate);
+  await this.showEditor({path:source.path,...(source.articlePath?{articlePath:source.articlePath}:{}),...(source.originalUrl?{originalUrl:source.originalUrl}:{})});
  }
  chooseImage(){this.run(async()=>{
   const active=this.app.workspace.getActiveFile();let images:ImageCandidate[]=[];
@@ -138,19 +188,17 @@ export default class ImageAnnotationPlugin extends Plugin implements CropHost {
   const regions=this.store.allRegions();if(!regions.length){this.chooseImage();return;}
   new Picker(this.app,regions,r=>`${r.title} · ${nameOf(r.source.articlePath??r.source.path)}`,r=>this.openRegion(r.id),'Choose a region').open();
  }
- /** How many other notes link to or embed a region note. */
- linksTo(notePath:string){return Object.entries(this.app.metadataCache.resolvedLinks).filter(([from,links])=>from!==notePath&&links[notePath]).length;}
  private async cleanupProgress<T>(action:(options:MediaCleanupOptions)=>Promise<T>):Promise<T>{
   const modal=new CleanupProgressModal(this);this.track(modal);
   try{return await action({signal:modal.controller.signal,onProgress:(done,total)=>modal.progress(done,total)});}
   finally{modal.close();}
  }
  private async reviewUnusedMedia():Promise<void>{
-  if([...this.modals].some(modal=>modal instanceof ImageModal)){new Notice('Close the image editor before cleaning up snapshots.');return;}
+  if(this.editors().length){new Notice('Close the image editor tabs before cleaning up snapshots.');return;}
   const report=await this.cleanupProgress(options=>scanMediaCleanup(this.app,this.store.imagePaths(),options));
   if(!report.candidates.length){new Notice('No unused image snapshots found.');return;}
   this.track(new ReviewModal(this,'Clean up unused image snapshots',report.candidates.map(file=>`${file.path} (${Math.ceil(file.size/1024)} KB)`),'Move to trash',async()=>{
-   if([...this.modals].some(modal=>modal instanceof ImageModal))throw new Error('Close the image editor before cleaning up snapshots.');
+   if(this.editors().length)throw new Error('Close the image editor tabs before cleaning up snapshots.');
    const removed=await this.cleanupProgress(options=>trashUnusedMedia(this.app,async()=>this.store.imagePaths(),report.candidates.map(file=>file.path),options));
    new Notice(`${removed.length} unused image snapshots moved to trash. Images now in use were kept.`);
   }));
@@ -161,70 +209,6 @@ export default class ImageAnnotationPlugin extends Plugin implements CropHost {
 function isOldIndex(text:string){
  try{const value=JSON.parse(text) as {regions?:Array<{notePath?:unknown}>;connections?:unknown[]};return !!value.connections?.length||!!value.regions?.some(region=>typeof region.notePath!=='string');}
  catch{return true;}
-}
-
-/** Asks which note an image came from, when several embed it. Escape answers "none". */
-class SourcePicker extends FuzzySuggestModal<string|null> {
- private answered=false;
- constructor(app:App,private paths:string[],private answer:(path:string|undefined)=>void){super(app);this.setPlaceholder('Which note did this image come from?');}
- getItems(){return [...this.paths,null];}
- getItemText(path:string|null){return path===null?'No source note':path.replace(/\.md$/,'');}
- onChooseItem(path:string|null){this.answered=true;this.answer(path??undefined);}
- // Obsidian closes the modal before it reports the choice; wait a turn so a choice wins.
- onClose(){window.setTimeout(()=>{if(!this.answered)this.answer(undefined);},0);}
-}
-
-class ImageModal extends Modal {
- private handle?:RegionEditorHandle;
- /** The image as its regions record it. Its source note is settled once, then reused. */
- private image:ImageRef;
- private sourceSettled:boolean;
- constructor(private plugin:ImageAnnotationPlugin,private source:MediaSource,private selectedId?:string){
-  super(plugin.app);
-  this.image={path:source.path,...(source.articlePath?{articlePath:source.articlePath}:{}),...(source.originalUrl?{originalUrl:source.originalUrl}:{})};
-  this.sourceSettled=!!source.articlePath;
-  // The modal's own Escape handler closes it before the editor sees the key. Escape discards a
-  // drawing first; only an Escape with nothing to discard closes the editor.
-  this.scope=new Scope(this.app.scope);
-  this.scope.register([],'Escape',event=>{if(!event.defaultPrevented&&!this.handle?.cancel())this.close();return false;});
- }
- onOpen(){
-  this.modalEl.addClass('ia-image-modal');this.setTitle(this.source.articlePath?`Image in ${nameOf(this.source.articlePath)}`:this.source.path.startsWith(`${ROOT}/`)?'Annotate image':nameOf(this.source.path));
-  makeMovable(this,this.plugin.editorOffset,offset=>this.plugin.editorOffset=offset);
-  const {store}=this.plugin;
-  this.handle=mountRegionEditor(this.contentEl,{source:this.source,imageUrl:this.plugin.resourceUrl(this.source.path),regions:store.regionsForImage(this.source.path),selectedId:this.selectedId,
-   onCreate:async(geometry,title)=>{const region=await store.create(await this.settledImage(),geometry,title);this.plugin.regionsChanged(region.notePath);return region;},
-   onOpenNote:region=>this.plugin.run(()=>this.plugin.openNote(region)),
-   onUpdate:async(region,geometry,title)=>{
-    let updated=region;
-    if(title!==region.title)updated=await store.rename(region.id,title);
-    if(JSON.stringify(geometry)!==JSON.stringify(region.geometry))updated=await store.setShape(region.id,geometry);
-    this.plugin.regionsChanged(updated.notePath);return updated;
-   },
-   onDelete:region=>this.deleteRegion(region),
-   onOpenArticle:this.source.articlePath?()=>this.plugin.run(()=>this.plugin.openArticle(this.image)):undefined,
-  });
- }
- /**
-  * The image with its source note, found the first time a region is saved: from the note the
-  * editor was opened from, another region of the image, the one note that embeds it, or the
-  * owner's answer when several do. "No source note" is an answer too, kept until the editor closes.
-  */
- private async settledImage():Promise<ImageRef>{
-  if(this.sourceSettled)return this.image;
-  const answer=this.plugin.store.sourceNoteOf(this.image.path);
-  const articlePath=answer.choose?await new Promise<string|undefined>(resolve=>new SourcePicker(this.app,answer.choose!,resolve).open()):answer.known;
-  this.sourceSettled=true;
-  if(articlePath)this.image={...this.image,articlePath};
-  return this.image;
- }
- private async deleteRegion(region:Region):Promise<boolean>{
-  const confirmed=await new Promise<boolean>(resolve=>this.plugin.track(new DeleteRegionModal(this.plugin,region,this.plugin.linksTo(region.notePath),resolve)));
-  if(!confirmed)return false;
-  await this.plugin.store.remove(region.id);this.plugin.regionsChanged(region.notePath);
-  return true;
- }
- onClose(){this.handle?.destroy();this.contentEl.empty();this.plugin.untrack(this);}
 }
 
 class DeleteRegionModal extends Modal {
