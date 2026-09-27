@@ -38,13 +38,13 @@ The owner must sign in and connect their GitHub account. A successful local buil
 
 In a development vault, check the following before a release:
 
-- Right-click an image: one menu contains one **Annotate image** action.
-- Draw, title, and save a region. Attach it to a note with a caption.
-- Open the preview in Reading view and Live Preview.
-- Attach a saved region from a paragraph.
-- Edit the region and caption, then restart Obsidian.
-- Rename the image and attached note within Obsidian.
-- Disable the plugin: caption files and links remain readable.
+- Right-click an image: one menu contains one **Annotate image** action. The editor opens in a tab.
+- Draw and name a region. Its note appears in the region folder with `image`, `source`, `shape` and `region_id`.
+- **Open note** opens the region note beside the editor. The crop block draws the region.
+- **Insert in <note>** and **Insert in…** add `![[name]]`; the embed shows the crop and the text in Reading view and Live Preview.
+- Drag a handle, rename the note in the file explorer, then restart Obsidian: the shape and the name hold, and the editor tab comes back.
+- Rename the image within Obsidian: the region's `image` property follows.
+- Disable the plugin: region notes stay readable, and the crop block shows as an empty code block.
 
 For the context-menu regression check, open a note with a visible image, then run:
 
