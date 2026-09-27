@@ -66,3 +66,11 @@ export function dragHandle<G extends Geometry>(geometry: G, index: number, point
   if (geometry.type === 'polygon') return { ...geometry, points: geometry.points.map((p, i) => (i === index ? normalizePoint(point) : p)) };
   return normalizeRect(handlePoints(geometry)[(index + 2) % 4], point) as G;
 }
+
+/** A shape's bounding box, in pixels of an image `width` by `height`, or in fractions when both are 1. */
+export function cropBox(geometry: Geometry, width = 1, height = 1): { x: number; y: number; width: number; height: number } {
+  const points = handlePoints(geometry);
+  const xs = points.map((p) => p.x), ys = points.map((p) => p.y);
+  const x = Math.min(...xs), y = Math.min(...ys);
+  return { x: round(x * width), y: round(y * height), width: round((Math.max(...xs) - x) * width), height: round((Math.max(...ys) - y) * height) };
+}

@@ -22,7 +22,7 @@ vi.mock('obsidian', () => ({
 const { mountRegionEditor } = await import('../src/region-editor');
 
 const source = { path: 'portrait.jpg', width: 1000, height: 1000 };
-const region = (id: string, title: string, geometry: Geometry = { type: 'rect', x: 0.2, y: 0.2, width: 0.2, height: 0.2 }): Region => ({ id, title, source, geometry, created: '' });
+const region = (id: string, title: string, geometry: Geometry = { type: 'rect', x: 0.2, y: 0.2, width: 0.2, height: 0.2 }): Region => ({ id, title, notePath: `Regions/${title}.md`, source, geometry });
 
 let host: HTMLElement;
 let handle: RegionEditorHandle | undefined;
@@ -34,7 +34,7 @@ function mount(regions: Region[] = [], extra: Partial<RegionEditorOptions> = {})
   options = {
     source, imageUrl: '', regions,
     onCreate: vi.fn(async (geometry: Geometry, title: string) => region(`new-${++next}`, title, geometry)),
-    onAttach: vi.fn(),
+    onOpenNote: vi.fn(),
     onUpdate: vi.fn(async (r: Region, geometry: Geometry, title: string) => ({ ...r, geometry, title })),
     onDelete: vi.fn(async () => true),
     renderDetails: vi.fn((r: Region, el: HTMLElement) => { el.textContent = `details of ${r.title}`; }),
@@ -170,7 +170,7 @@ describe('the region list', () => {
   it('offers the region’s actions on right-click, with delete last', () => {
     mount([region('a', 'Eyes')], { onOpenArticle: vi.fn() });
     items()[0].dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
-    expect(menus.at(-1)!.titles).toEqual(['Rename', 'Attach to note…', 'Redraw shape', 'Open source note', 'Delete region']);
+    expect(menus.at(-1)!.titles).toEqual(['Rename', 'Open region note', 'Redraw shape', 'Open source note', 'Delete region']);
   });
 
   it('offers the same menu on the shape in the image', () => {
@@ -186,10 +186,10 @@ describe('the region list', () => {
     expect(items()[0].textContent).toContain('1 notes');
   });
 
-  it('hands attach to the plugin from the button in the row', () => {
+  it('opens the region note from the button in the row', () => {
     mount([region('a', 'Eyes')], { selectedId: 'a' });
-    q<HTMLButtonElement>('.region-editor__attach').click();
-    expect(options.onAttach).toHaveBeenCalledWith(expect.objectContaining({ id: 'a' }));
+    q<HTMLButtonElement>('.region-editor__open-note').click();
+    expect(options.onOpenNote).toHaveBeenCalledWith(expect.objectContaining({ id: 'a' }));
   });
 });
 

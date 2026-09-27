@@ -50,24 +50,12 @@
 .region-editor__item-row:hover .region-editor__more, .region-editor__item.is-selected .region-editor__more, .region-editor__more:focus-visible { opacity: 1; }
 .region-editor__rename { flex: 1; min-width: 0; }
 .region-editor__details { display: flex; flex-direction: column; gap: 8px; padding: 6px 8px 8px; }
-.region-editor__attach { width: 100%; font-size: var(--font-ui-small); }
-.ia-note-empty { margin: 0; font-size: var(--font-ui-small); color: var(--text-muted); }
-.ia-note { font-size: var(--font-ui-small); }
-.ia-note-head { display: flex; align-items: center; justify-content: space-between; gap: 4px; }
-.ia-note-head .internal-link { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ia-note-caption { color: var(--text-muted); display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
-.ia-note-caption > * { margin-block: 2px; }
 
 /* What to do next, and the keys that do it. */
 .region-editor__footer { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; min-height: 1.8em; font-size: var(--font-ui-small); color: var(--text-muted); }
 .region-editor__keys { flex-shrink: 0; color: var(--text-faint); }
 .region-editor__keys kbd { font-size: var(--font-ui-smaller); }
 
-/* Attach dialog. */
-.ia-attach-caption { flex-direction: column; align-items: stretch; gap: 8px; }
-.ia-attach-caption textarea { width: 100%; resize: vertical; }
-.ia-suggest-path { color: var(--text-muted); }
-.ia-suggest-new { color: var(--text-accent); }
 
 @media (max-width: 650px) {
  .ia-image-modal { width: 100vw; }
@@ -77,16 +65,13 @@
  .region-editor__more { opacity: 1; }
 }
 .modal .region-editor [hidden] { display: none; }
-.region-editor .clickable-icon:focus-visible, .region-editor__region:focus-visible, .region-reference button:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 2px; }
-.ia-error, .region-reference-fallback { color: var(--text-error, #b52b35); }
-.region-reference { border: 1px solid var(--background-modifier-border); border-radius: 10px; overflow: hidden; margin-block: 12px; background: var(--background-primary); }
-.region-reference-content { padding: 12px; }
-.region-reference-image { display: block; width: 100%; max-height: 360px; background: var(--background-secondary); border-radius: 6px; }
-.region-reference-caption { padding: 6px 0; }
-.region-reference-caption > :last-child { margin-bottom: 8px; }
-.region-reference-controls { display: flex; flex-wrap: wrap; gap: 6px; }
-.region-reference-controls button { font-size: var(--font-ui-smaller); }
-.region-reference-attribution { padding: 8px 12px; color: var(--text-muted); background: var(--background-secondary); font-size: var(--font-ui-small); }
-.region-reference-compact > summary { padding: 10px 12px; cursor: pointer; }
-.region-reference-compact[open] > summary { border-bottom: 1px solid var(--background-modifier-border); }
-.region-reference-control-error { color: var(--text-error); font-size: var(--font-ui-small); }
+.region-editor .clickable-icon:focus-visible, .region-editor__region:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 2px; }
+.ia-error { color: var(--text-error, #b52b35); }
+
+/* The crop block at the top of a region note, and inside every embed of one. */
+.region-crop { position: relative; margin: 0 0 var(--size-4-3); }
+.region-crop-image { display: block; width: 100%; max-height: 420px; border-radius: var(--radius-m); background: var(--background-secondary); }
+.region-crop-open { position: absolute; top: 6px; right: 6px; background: var(--background-primary); opacity: 0; transition: opacity 120ms; }
+.region-crop:hover .region-crop-open, .region-crop-open:focus-visible { opacity: 1; }
+.region-crop-message { margin: 0; color: var(--text-muted); font-size: var(--font-ui-small); }
+.region-editor__open-note { width: 100%; font-size: var(--font-ui-small); }

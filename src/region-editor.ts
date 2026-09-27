@@ -1,6 +1,6 @@
 import { Menu, setIcon, setTooltip } from 'obsidian';
 import type { Geometry, Point, Region, RegionEditorHandle, RegionEditorOptions } from './types';
-import { dragHandle, geometryIsUsable, geometryToSvgPoints, handlePoints, normalizePoint, normalizePolygon, normalizeRect, translateGeometry } from './geometry';
+import { cropBox, dragHandle, geometryIsUsable, geometryToSvgPoints, handlePoints, normalizePoint, normalizePolygon, normalizeRect, translateGeometry } from './geometry';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 /** Screen pixels. A click this close to the first or last polygon point finishes the polygon. */
@@ -32,12 +32,6 @@ function iconButton(icon: string, label: string, className: string): HTMLButtonE
   button.type = 'button'; button.setAttribute('aria-label', label);
   setIcon(button, icon); setTooltip(button, label);
   return button;
-}
-
-function boxOf(geometry: Geometry) {
-  const points = handlePoints(geometry);
-  const x = Math.min(...points.map((p) => p.x)), y = Math.min(...points.map((p) => p.y));
-  return { x, y, width: Math.max(...points.map((p) => p.x)) - x, height: Math.max(...points.map((p) => p.y)) - y };
 }
 
 function drawShape(shape: SVGElement, geometry: Geometry) {
@@ -169,7 +163,7 @@ export function mountRegionEditor(container: HTMLElement, options: RegionEditorO
   /** Asks for a name beside the finished shape. Enter saves it; Escape discards it. */
   const askForName = (geometry: Geometry) => {
     closeNamer();
-    const box = boxOf(geometry);
+    const box = cropBox(geometry);
     namer = element('div', 'region-editor__namer');
     namer.style.left = `${box.x * 100}%`; namer.style.top = `${(box.y + box.height) * 100}%`;
     const input = element('input'); input.type = 'text'; input.autocomplete = 'off';
@@ -197,7 +191,7 @@ export function mountRegionEditor(container: HTMLElement, options: RegionEditorO
       const index = regions.findIndex((region) => region.id === saved.id);
       if (index >= 0) regions[index] = saved; else regions.push(saved);
       redrawing = undefined; resetDrawing(); renderAll(); setMode('select'); select(saved, 'none');
-      setStatus(target ? `Saved “${saved.title}”.` : `Saved “${saved.title}”. To give it a caption, attach it to a note.`);
+      setStatus(target ? `Saved “${saved.title}”.` : `Saved “${saved.title}”. Its note is ${saved.notePath}.`);
     } catch (error) { input.disabled = false; note.textContent = failure('save the region', error); note.classList.add('is-error'); }
     finally { saving = false; }
   };
@@ -213,7 +207,7 @@ export function mountRegionEditor(container: HTMLElement, options: RegionEditorO
 
   /** Scrolls a region to the middle of the viewport, when the owner has zoomed in. The zoom stays where it is. */
   const reveal = (region: Region) => {
-    const box = boxOf(region.geometry);
+    const box = cropBox(region.geometry);
     viewport.scrollTo?.({ left: (box.x + box.width / 2) * stage.clientWidth - viewport.clientWidth / 2, top: (box.y + box.height / 2) * stage.clientHeight - viewport.clientHeight / 2 });
   };
   /** Marks a region selected without rebuilding the list, so keyboard focus stays where it is. */
@@ -233,10 +227,10 @@ export function mountRegionEditor(container: HTMLElement, options: RegionEditorO
   const fillDetails = (region: Region, details: HTMLElement) => {
     const notes = element('div', 'region-editor__notes');
     options.renderDetails?.(region, notes);
-    const attach = element('button', 'region-editor__attach');
-    attach.type = 'button'; attach.textContent = 'Attach to note…';
-    on(attach, 'click', () => options.onAttach(region));
-    details.append(notes, attach);
+    const open = element('button', 'region-editor__open-note');
+    open.type = 'button'; open.textContent = 'Open region note';
+    on(open, 'click', () => options.onOpenNote(region));
+    details.append(notes, open);
   };
   const renderAll = () => {
     for (const node of svg.querySelectorAll('.region-editor__region')) node.remove();
@@ -331,7 +325,7 @@ export function mountRegionEditor(container: HTMLElement, options: RegionEditorO
   const showMenu = (region: Region, event: MouseEvent) => {
     const menu = new Menu();
     if (options.onUpdate) menu.addItem((item) => item.setTitle('Rename').setIcon('pencil').onClick(() => rename(region)));
-    menu.addItem((item) => item.setTitle('Attach to note…').setIcon('link').onClick(() => options.onAttach(region)));
+    menu.addItem((item) => item.setTitle('Open region note').setIcon('file-text').onClick(() => options.onOpenNote(region)));
     if (options.onUpdate) menu.addItem((item) => item.setTitle('Redraw shape').setIcon('square-dashed').onClick(() => redraw(region)));
     if (options.onOpenArticle) menu.addItem((item) => item.setTitle('Open source note').setIcon('file-text').onClick(() => options.onOpenArticle?.()));
     if (options.onDelete) {

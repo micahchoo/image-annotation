@@ -1,0 +1,35 @@
+# Image Annotation: words
+
+Use these words in code, UI text and docs. Decided 2026-09-27 (grilling on the
+region-note model); the old words are listed so nobody brings them back.
+
+**Image.** A picture in the vault. A web image becomes a **snapshot**: a local
+copy, saved once per content hash.
+
+**Source note.** The note an image came from. An image may have none.
+
+**Region.** A part of an image, marked with a **shape** (a rectangle or a
+polygon). A region *is* its **region note**: the note's name is the region's
+title, its properties hold the image, the source note and the shape, and its
+body is what the owner writes about the region. Rename the note and the region
+is renamed; delete the note and the region is deleted.
+
+**Crop block.** The empty `image-region` code block at the top of a region note.
+It draws the region's crop from the note's own properties.
+
+**Embed.** How a region appears in writing: `![[Eyes]]`, Obsidian's own note
+embed, which shows the crop block and the text. `[[Eyes]]` is the collapsed
+form. Obsidian's backlinks answer "where is this region used?".
+
+**Duplicate.** A second region note with the same image and shape and no text.
+It is how the owner says something different about the same part of a picture.
+
+**Editor.** The tab where the owner draws, changes and lists the regions of one
+image.
+
+## Retired words
+
+**Connection**, **attachment**, **caption**, **caption file**, **reference
+block**: the pre-0.2 model, where one region had a separate caption file for
+every note it was attached to. Replaced by the region note and the embed. Old
+data is not migrated; version 0 allowed that.

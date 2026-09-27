@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dragHandle, geometryIsUsable, geometryToSvgPoints, handlePoints, normalizePoint, normalizePolygon, normalizeRect, translateGeometry } from '../src/geometry';
+import { cropBox, dragHandle, geometryIsUsable, geometryToSvgPoints, handlePoints, normalizePoint, normalizePolygon, normalizeRect, translateGeometry } from '../src/geometry';
 
 describe('region geometry', () => {
   it('clamps points and normalizes a rectangle regardless of drag direction', () => {
@@ -42,5 +42,12 @@ describe('editing a saved shape', () => {
 
   it('lists handles as rectangle corners clockwise from top left, or polygon vertices', () => {
     expect(handlePoints(normalizeRect({ x: 0.2, y: 0.2 }, { x: 0.6, y: 0.5 }))).toEqual([{ x: 0.2, y: 0.2 }, { x: 0.6, y: 0.2 }, { x: 0.6, y: 0.5 }, { x: 0.2, y: 0.5 }]);
+  });
+});
+
+describe('the crop a region shows', () => {
+  it('is the region’s bounding box in pixels of the image', () => {
+    expect(cropBox({ type: 'rect', x: 0.1, y: 0.2, width: 0.5, height: 0.25 }, 1000, 800)).toEqual({ x: 100, y: 160, width: 500, height: 200 });
+    expect(cropBox(normalizePolygon([{ x: 0.1, y: 0.5 }, { x: 0.5, y: 0.1 }, { x: 0.3, y: 0.4 }]), 1000, 1000)).toEqual({ x: 100, y: 100, width: 400, height: 400 });
   });
 });

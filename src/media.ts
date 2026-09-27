@@ -4,6 +4,8 @@ import { ensureFolder } from './folders';
 import { IMG_TAG, isImage } from './image-paths';
 export { isImage } from './image-paths';
 export interface ImageCandidate { value: string; label: string; articlePath?: string; articleLine?: number }
+/** An image's size in pixels, read by loading it. */
+export const imageSize = (url: string) => dimensions(url);
 export function articleImages(text: string, articlePath: string): ImageCandidate[] {
  const result: ImageCandidate[]=[];
  const add=(value:string,label:string,offset:number)=> {
@@ -63,5 +65,5 @@ export async function prepareImage(app:App,candidate:ImageCandidate):Promise<Med
  }
  const size=await dimensions(app.vault.getResourcePath(file));
  if(!size.width||!size.height)throw new Error('Image dimensions could not be read.');
- return {path:file.path,originalUrl,articlePath:candidate.articlePath,articleLine:candidate.articleLine,...size};
+ return {path:file.path,...(originalUrl?{originalUrl}:{}),...(candidate.articlePath?{articlePath:candidate.articlePath}:{}),...size};
 }

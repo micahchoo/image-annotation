@@ -1,0 +1,88 @@
+import { describe, expect, it } from 'vitest';
+import { formatShape, freeName, newRegionNote, parseShape, readRegion } from '../src/region-note';
+
+describe('the shape property', () => {
+  it('writes a rectangle and a polygon so a person can read them, and reads them back', () => {
+    const rect = { type: 'rect' as const, x: 0.37, y: 0.29, width: 0.12, height: 0.07 };
+    const polygon = { type: 'polygon' as const, points: [{ x: 0.1, y: 0.1 }, { x: 0.5, y: 0.1 }, { x: 0.3, y: 0.4 }] };
+    expect(formatShape(rect)).toBe('rect 0.37 0.29 0.12 0.07');
+    expect(formatShape(polygon)).toBe('polygon 0.1,0.1 0.5,0.1 0.3,0.4');
+    expect(parseShape(formatShape(rect))).toEqual(rect);
+    expect(parseShape(formatShape(polygon))).toEqual(polygon);
+  });
+
+  it('keeps four decimals, which is a tenth of a pixel on a 1000-pixel image', () => {
+    expect(formatShape({ type: 'rect', x: 1 / 3, y: 0, width: 0.123456, height: 0.5 })).toBe('rect 0.3333 0 0.1235 0.5');
+  });
+
+  it('refuses a hand edit that is not a shape inside the image', () => {
+    for (const bad of ['rect 0.9 0 0.2 0.1', 'rect 0.1 0.1 0 0.1', 'polygon 0,0 1,1', 'circle 0.5', 'rect a b c d', 42, undefined]) {
+      expect(() => parseShape(bad)).toThrow();
+    }
+  });
+});
+
+describe('reading a region from a note', () => {
+  const resolve = (link: string) => ({ 'pic.jpg': 'Media/pic.jpg', 'Sydney Smith': 'Clippings/Sydney Smith.md' } as Record<string, string>)[link];
+  const properties = { region_id: 'r-1', image: '[[pic.jpg]]', source: '[[Sydney Smith|the article]]', source_url: 'https://example.org/pic.jpg', shape: 'rect 0.1 0.2 0.3 0.4' };
+
+  it('takes the title from the note name and resolves the links', () => {
+    expect(readRegion(properties, resolve, 'Regions/Eyes.md')).toEqual({
+      id: 'r-1', title: 'Eyes', notePath: 'Regions/Eyes.md',
+      source: { path: 'Media/pic.jpg', articlePath: 'Clippings/Sydney Smith.md', originalUrl: 'https://example.org/pic.jpg' },
+      geometry: { type: 'rect', x: 0.1, y: 0.2, width: 0.3, height: 0.4 },
+    });
+  });
+
+  it('is not a region when the note has no region id', () => {
+    expect(readRegion({ image: '[[pic.jpg]]' }, resolve, 'Essay.md')).toBeUndefined();
+  });
+
+  it('is a broken region, not a missing one, when its image or shape cannot be read', () => {
+    expect(readRegion({ ...properties, image: '[[gone.jpg]]' }, resolve, 'Regions/Eyes.md')).toEqual({ id: 'r-1', notePath: 'Regions/Eyes.md', problem: 'The image “gone.jpg” is not in this vault.' });
+    expect(readRegion({ ...properties, shape: 'circle' }, resolve, 'Regions/Eyes.md')).toMatchObject({ id: 'r-1', problem: expect.stringMatching(/shape/) });
+  });
+});
+
+describe('a new region note', () => {
+  it('holds the links and the shape as properties, then the crop block', () => {
+    const note = newRegionNote({ id: 'r-1', source: { path: 'Media/pic.jpg', articlePath: 'Clippings/Sydney Smith.md', originalUrl: 'https://example.org/pic.jpg' }, geometry: { type: 'rect', x: 0.1, y: 0.2, width: 0.3, height: 0.4 } }, (path) => `[[${path}]]`);
+    expect(note).toBe([
+      '---',
+      'image: "[[Media/pic.jpg]]"',
+      'source: "[[Clippings/Sydney Smith.md]]"',
+      'source_url: "https://example.org/pic.jpg"',
+      'shape: "rect 0.1 0.2 0.3 0.4"',
+      'region_id: "r-1"',
+      '---',
+      '```image-region',
+      '```',
+      '',
+      '',
+    ].join('\n'));
+  });
+});
+
+describe('a new region note whose source note is not known', () => {
+  it('still holds an empty source property, for the owner to fill', () => {
+    const note = newRegionNote({ id: 'r-1', source: { path: 'Media/pic.jpg' }, geometry: { type: 'rect', x: 0.1, y: 0.2, width: 0.3, height: 0.4 } }, (path) => `[[${path}]]`);
+    expect(note).toContain('\nsource: ""\n');
+  });
+
+  it('reads an empty source as no source', () => {
+    expect(readRegion({ region_id: 'r-1', image: '[[pic.jpg]]', source: '', shape: 'rect 0.1 0.2 0.3 0.4' }, (l) => (l === 'pic.jpg' ? 'Media/pic.jpg' : undefined), 'Regions/Eyes.md')).toMatchObject({ source: { path: 'Media/pic.jpg' } });
+  });
+});
+
+describe('naming a region note', () => {
+  it('follows Obsidian: the name, then the name with 1, 2 and on', () => {
+    const taken = new Set(['Eyes', 'Eyes 1']);
+    expect(freeName('Lips', (name) => taken.has(name))).toBe('Lips');
+    expect(freeName('Eyes', (name) => taken.has(name))).toBe('Eyes 2');
+  });
+
+  it('replaces characters a note name cannot hold', () => {
+    expect(freeName('Eyes: left/right?', () => false)).toBe('Eyes- left-right-');
+    expect(freeName('   ', () => false)).toBe('Untitled region');
+  });
+});
