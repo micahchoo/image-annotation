@@ -1,3 +1,27 @@
+# 0.5.0
+
+Find and repair regions that cannot be shown. Tested on the desktop and in phone emulation, on Obsidian 1.16.2.
+
+- When a region cannot be shown any more, a notice says so, once. It waits until nothing changed for ten seconds. If the image was not there since Obsidian started, it waits until Obsidian was open for ten minutes, because a sync can be slow. If you rename the note or its folder in Obsidian, the notice does not come again. On the desktop, the status bar also shows how many regions broke since you last looked at the list.
+- **Repair image regions** is a new command. It opens a list with the reason for each region and the start of what you wrote in it. You can also get there from the notice, from the crop in a region's note, and from the editor of the image.
+- If an image was renamed, moved or deleted outside Obsidian, its regions are on one card. The plugin proposes images with the same name or the same size in bytes, and draws the outlines of your regions on them. One button repairs all regions on the card. You can also choose another image.
+- For a shape that cannot be read, or that goes outside the image, the plugin proposes the shape you wrote without its fault, the shape the region had before, or the whole image.
+- The list also finds region notes with no `region_id`, with no quotation marks around the image link, with properties that Obsidian cannot read, or with two versions left by a merge. It shows the lines it will change.
+- A region note that lost all its properties is on the list too, if the plugin showed the region before. The plugin does not write them again. It names the command that opens Obsidian's File recovery.
+- A repair is proposed only when every other property keeps its value. If the plugin cannot be sure of that, it proposes nothing, and you correct the note.
+- **Repair those** repairs many regions in one step. It takes only what is certain: a `region_id` for a note with an image and a shape, quotation marks for a link that can name only one image, or a hidden name. It never takes an image for you, because two pictures can have the same name and the same size.
+- If the image of a region is gone and another image has its name, the region no longer goes to that image without a word. The list shows it, and you decide. The plugin sees this only when the two files differ in size. When the sizes agree again, for example after a slow copy, the region comes back by itself.
+- The list finds notes that start with a dot, such as ".5 mm", which version 0.3.0 could make, and gives them a name that Obsidian shows. Links to the old name do not change.
+- **Undo** and **Redo** in the list, or Ctrl+Z, take a repair back and make it again, also after you close the list. This history ends when you restart Obsidian.
+- Your text, comments and the order of the properties stay. If a property changed since the list showed it, the plugin does not touch that note and says why.
+- Fixed: the plugin could change notes that are not region notes. If two notes had the same `region_id`, for example "eu" in notes about countries, the second got a new one. Now the plugin gives a new `region_id` only to a copy that has all of a region: a `region_id`, an image link and a shape it can read. If this changed notes of yours, look for a `region_id` that ends with "-" and four characters.
+- Changed: the plugin takes a note for a region note only if it showed the note's region before, or if the note has two signs of a region. The signs are a `region_id`, a link to an image, a shape with numbers, and the crop block. Before, a `region_id` was enough.
+- Fixed: a copy of a region note lost the comments and quotation marks in its properties when the plugin gave it its own `region_id`.
+- Fixed: if a copy came while the original could not be read, the copy took the original's `region_id`.
+- Changed for Obsidian's plugin review: how the editor stops Obsidian's swipes on the image, and three smaller places in the code. They work as before.
+
+Region notes keep their format. `Image Annotation/index.json` now also holds the size of each image with regions, the image link of each region, and the last shape, image and `region_id` of regions that cannot be shown. It holds no other property and no text of yours. If that file is deleted or damaged, the plugin makes it again from the notes, but it does not know then what broken notes held before.
+
 # 0.4.0
 
 Undo in the image editor. Tested on the desktop and in phone emulation, on Obsidian 1.16.2.

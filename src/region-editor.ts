@@ -20,10 +20,10 @@ const MAX_ZOOM = 4;
 /** The viewport's height: it is a size container in styles.css, so the image fits whatever holds the editor. */
 const VIEWPORT_HEIGHT = '100cqh';
 
-type Way = 'undo' | 'redo';
-const UNDO_KEYS: Record<Way, string> = Platform.isMacOS ? { undo: '⌘Z', redo: '⇧⌘Z' } : { undo: 'Ctrl+Z', redo: 'Ctrl+Shift+Z' };
+export type Way = 'undo' | 'redo';
+export const UNDO_KEYS: Record<Way, string> = Platform.isMacOS ? { undo: '⌘Z', redo: '⇧⌘Z' } : { undo: 'Ctrl+Z', redo: 'Ctrl+Shift+Z' };
 /** The step a key asks for. By its place when the layout has no Latin letters. */
-const wayOf = (event: KeyboardEvent): Way | undefined => {
+export const wayOf = (event: KeyboardEvent): Way | undefined => {
   if (event.altKey || event.ctrlKey === event.metaKey) return undefined;
   const letter = /^[a-z]$/i.test(event.key) ? event.key.toLowerCase() : event.code.replace(/^Key/, '').toLowerCase();
   if (letter === 'z') return event.shiftKey ? 'redo' : 'undo';
@@ -49,7 +49,7 @@ function element<K extends keyof HTMLElementTagNameMap>(tag: K, className?: stri
 }
 
 function svgElement<K extends keyof SVGElementTagNameMap>(tag: K): SVGElementTagNameMap[K] {
-  return document.createElementNS(SVG_NS, tag);
+  return activeDocument.createElementNS(SVG_NS, tag);
 }
 
 function iconButton(icon: string, label: string, className: string): HTMLButtonElement {
@@ -103,9 +103,9 @@ export function mountRegionEditor(container: HTMLElement, options: RegionEditorO
   const body = element('div', 'region-editor__body');
   const viewport = element('div', 'region-editor__viewport');
   const stage = element('div', 'region-editor__stage');
-  // Obsidian opens a sidebar on a sideways swipe unless an element under the finger says this in its
-  // own style attribute; a stylesheet rule is not seen. Only the image says it, so swipes work elsewhere.
-  stage.setCssStyles({ touchAction: 'none' });
+  // Obsidian opens a sidebar on a sideways swipe unless an element under the finger has this.
+  // Only the image has it, so swipes work elsewhere.
+  stage.dataset.ignoreSwipe = 'true';
   const image = element('img', 'region-editor__image');
   image.width = options.source.width; image.height = options.source.height;
   image.src = options.imageUrl; image.alt = options.source.path;
@@ -126,7 +126,10 @@ export function mountRegionEditor(container: HTMLElement, options: RegionEditorO
   empty.textContent = 'No regions yet. Draw one on the image.';
   const list = element('div', 'region-editor__list');
   list.setAttribute('role', 'listbox'); list.setAttribute('aria-label', 'Regions');
-  sidebar.append(heading, empty, list);
+  const notice = element('div', 'region-editor__notice');
+  const showEmpty = () => { empty.hidden = regions.length > 0 || !notice.hidden; };
+  const showNotice = () => { notice.replaceChildren(); options.renderNotice?.(notice); notice.hidden = !notice.childElementCount; showEmpty(); };
+  sidebar.append(heading, notice, empty, list);
   body.append(viewport, sidebar);
 
   // What to do next, and the keys that do it.
@@ -441,7 +444,7 @@ export function mountRegionEditor(container: HTMLElement, options: RegionEditorO
     for (const region of stacked()) renderShape(region);
     for (const region of regions) renderItem(region);
     count.textContent = regions.length ? String(regions.length) : '';
-    empty.hidden = regions.length > 0;
+    showEmpty();
     select(regionById(selectedId), 'none');
   };
   const renderShape = (region: Region) => {
@@ -852,17 +855,17 @@ export function mountRegionEditor(container: HTMLElement, options: RegionEditorO
   listen(root, 'keydown', ((event: KeyboardEvent) => { if (pressKey(event)) { event.preventDefault(); event.stopPropagation(); } }) as EventListener);
   listen(image, 'error', () => setStatus('The image could not be loaded.'));
 
-  renderAll(); setZoom(1); setMode(mode);
+  renderAll(); showNotice(); setZoom(1); setMode(mode);
   if (image.complete && image.naturalWidth === 0 && options.imageUrl) setStatus('The image could not be loaded.');
   // The modal takes focus after it opens; take it back so the tool keys work at once.
-  window.setTimeout(() => { if (!destroyed && !root.contains(document.activeElement)) root.focus({ preventScroll: true }); }, 0);
+  window.setTimeout(() => { if (!destroyed && !root.contains(root.ownerDocument.activeElement)) root.focus({ preventScroll: true }); }, 0);
 
   return {
     destroy() { if (destroyed) return; endRename?.(false); destroyed = true; cleanups.splice(0).forEach((cleanup) => cleanup()); root.remove(); },
     cancel,
     pressKey,
     setImage(url: string, path: string) { options.source.path = path; image.src = url; image.alt = path; },
-    setRegions(next: Region[]) { if (destroyed) return; if (drag || saving || endRename) pending = next; else applyRegions(next); },
+    setRegions(next: Region[]) { if (destroyed) return; showNotice(); if (drag || saving || endRename) pending = next; else applyRegions(next); },
     refresh() { if (!destroyed) select(regionById(selectedId), 'none'); },
     select(id: string) { const region = regionById(id); if (!region) return; select(region, 'scroll'); itemFor(id)?.querySelector<HTMLElement>('.region-editor__item-title')?.focus(); },
   };

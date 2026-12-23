@@ -8,10 +8,18 @@ export interface CropHost {
   resourceUrl(path: string): string;
   imageSize(url: string): Promise<{ width: number; height: number }>;
   openRegion(id: string): void;
+  openRepair(notePath: string): void;
 }
 
 function message(el: HTMLElement, text: string, cls = 'region-crop-message') {
   el.replaceChildren(); el.createEl('p', { cls, text });
+}
+
+/** Says why the crop is not there, and leads to where it can be repaired. */
+function broken(host: CropHost, notePath: string, el: HTMLElement, problem: string) {
+  message(el, problem, 'region-crop-message ia-error');
+  const repair = el.createEl('button', { cls: 'region-crop-repair', text: 'Repair…' });
+  repair.addEventListener('click', (event) => { event.preventDefault(); event.stopPropagation(); host.openRepair(notePath); });
 }
 
 /**
@@ -22,9 +30,9 @@ function message(el: HTMLElement, text: string, cls = 'region-crop-message') {
 export async function renderCrop(host: CropHost, notePath: string, el: HTMLElement): Promise<void> {
   const region = host.regionAt(notePath);
   if (!region) { message(el, 'This block shows a region’s crop. It works only in a region note.'); return; }
-  if ('problem' in region) { message(el, region.problem, 'region-crop-message ia-error'); return; }
+  if ('problem' in region) { broken(host, notePath, el, region.problem); return; }
   const url = host.resourceUrl(region.source.path);
-  if (!url) { message(el, `The image “${region.source.path}” is not in this vault.`, 'region-crop-message ia-error'); return; }
+  if (!url) { broken(host, notePath, el, `The image “${region.source.path}” is not in this vault.`); return; }
   const size = await host.imageSize(url);
   const box = cropBox(region.geometry, size.width, size.height);
 

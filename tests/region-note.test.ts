@@ -39,8 +39,17 @@ describe('reading a region from a note', () => {
   });
 
   it('is a broken region, not a missing one, when its image or shape cannot be read', () => {
-    expect(readRegion({ ...properties, image: '[[gone.jpg]]' }, resolve, 'Regions/Eyes.md')).toEqual({ id: 'r-1', notePath: 'Regions/Eyes.md', problem: 'The image “gone.jpg” is not in this vault.' });
+    expect(readRegion({ ...properties, image: '[[gone.jpg]]' }, resolve, 'Regions/Eyes.md')).toEqual({ id: 'r-1', notePath: 'Regions/Eyes.md', fault: 'image', problem: 'The image “gone.jpg” is not in this vault.', found: '[[gone.jpg]]', geometry: { type: 'rect', x: 0.1, y: 0.2, width: 0.3, height: 0.4 } });
     expect(readRegion({ ...properties, shape: 'circle' }, resolve, 'Regions/Eyes.md')).toMatchObject({ id: 'r-1', problem: expect.stringMatching(/shape/) });
+  });
+
+  it('takes two signs of a region, or one when the note is known as a region', () => {
+    for (const one of [{ region_id: 'eu' }, { region_id: 'eu', shape: 'polygon' }, { region_id: 'eu', shape: 'Rect' }, { region_id: 'eu', image: 'https://a.b/c.png' }, { region_id: 12, image: '[[pic.jpg]]' }, { shape: 'rect 0 0 9 9' }]) {
+      expect(readRegion(one, resolve, 'France.md')).toBeUndefined(); expect(readRegion(one, resolve, 'France.md', { hasBlock: false, isKnown: true })).toHaveProperty('problem');
+    }
+    for (const two of [{ region_id: 'a', image: '[[pic.jpg]]' }, { region_id: 'a', shape: '0.1 0.1 0.2 0.2' }, { image: '[[pic.jpg]]', shape: 'rect 0 0 9 9' }]) expect(readRegion(two, resolve, 'Eyes.md')).toHaveProperty('problem');
+    expect(readRegion({ region_id: 'a' }, resolve, 'Eyes.md', { hasBlock: true })).toHaveProperty('problem');
+    expect(readRegion({ title: 'x' }, resolve, 'Eyes.md', { hasBlock: false, isKnown: true })).toBeUndefined();
   });
 });
 

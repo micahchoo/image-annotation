@@ -3,6 +3,7 @@ import type { HistoryStep, ImageRef, Region, RegionEditorHandle } from './types'
 import type ImageAnnotationPlugin from './main';
 import { mountRegionEditor } from './region-editor';
 import { excerpt } from './region-note';
+import { counted } from './repairs';
 import { ROOT } from './store';
 import { RegionHistory } from './history';
 
@@ -83,10 +84,18 @@ export class ImageEditorView extends ItemView {
   /** Redraws only the selected row: its note's text or its backlinks changed, not the regions. */
   refreshDetails() { this.handle?.refresh(); }
 
+  /** Says how many regions of this image the list cannot show, and leads to their repair. */
+  private renderNotice(el: HTMLElement) {
+    const path = this.state?.path, broken = this.plugin.store.brokenRegions().filter(({ imagePath }) => imagePath === path);
+    if (!broken.length) return;
+    el.createSpan({ text: this.plugin.resourceUrl(path!) ? `${counted(broken.length, 'region')} of this image cannot be shown.` : 'This image is not in the vault any more.' });
+    el.createEl('button', { text: 'Repair…' }).addEventListener('click', () => this.plugin.openRepair(broken[0].notePath));
+  }
+
   /** Keeps the tab on its image, and on its source note, when Obsidian renames or moves one. */
-  private follow(oldPath: string, path: string) {
+  follow(oldPath: string, path: string) {
     const history = this.histories.get(oldPath);
-    if (history) { this.histories.delete(oldPath); this.histories.set(path, history); }
+    if (history && !this.histories.has(path)) { this.histories.delete(oldPath); this.histories.set(path, history); }
     if (!this.state) return;
     if (this.state.path === oldPath) {
       this.state = { ...this.state, path }; if (this.image) this.image = { ...this.image, path };
@@ -110,7 +119,7 @@ export class ImageEditorView extends ItemView {
     /** Redraws every place that shows a region after a step, whether its note is there or not. */
     const stepped = async (step: Promise<HistoryStep | undefined>) => { try { return await step; } finally { this.plugin.regionsChanged(); } };
     const url = this.plugin.resourceUrl(state.path);
-    if (!url) { this.contentEl.createEl('p', { cls: 'ia-error', text: `The image “${state.path}” is not in this vault.` }); return; }
+    if (!url) { this.contentEl.createEl('p', { cls: 'ia-error', text: `The image “${state.path}” is not in this vault.` }); this.contentEl.createEl('button', { text: 'Repair its regions…' }).addEventListener('click', () => this.plugin.openRepair()); return; }
     this.image = { path: state.path, ...(state.articlePath ? { articlePath: state.articlePath } : {}), ...(state.originalUrl ? { originalUrl: state.originalUrl } : {}) };
     this.sourceSettled = !!state.articlePath;
     const size = await this.plugin.imageSize(url);
@@ -133,6 +142,7 @@ export class ImageEditorView extends ItemView {
       insertTarget: () => this.plugin.insertTarget(),
       dragText: (region) => this.plugin.embedText(region),
       renderDetails: (region, el) => this.renderDetails(region, el),
+      renderNotice: (el) => this.renderNotice(el),
       onOpenArticle: this.image.articlePath ? () => this.plugin.run(() => this.plugin.openArticle(this.image!)) : undefined,
     });
   }

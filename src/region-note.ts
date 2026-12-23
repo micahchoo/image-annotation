@@ -1,9 +1,11 @@
 import type { BrokenRegion, Geometry, ImageRef, Region } from './types';
 import { geometryIsUsable } from './geometry';
+import { isImage } from './image-paths';
+import { headOf, lineWith, propertyLine, swapLines } from './note-properties';
 
 /** The language of the crop block, and the property names of a region note. Changing one orphans every note. */
 export const CROP_LANGUAGE = 'image-region';
-const P = { id: 'region_id', image: 'image', source: 'source', url: 'source_url', shape: 'shape' } as const;
+export const P = { id: 'region_id', image: 'image', source: 'source', url: 'source_url', shape: 'shape' } as const;
 
 const number = (value: number) => String(Number(value.toFixed(4)));
 
@@ -37,36 +39,77 @@ export function parseShape(text: unknown): Geometry {
   return geometry;
 }
 
-/** The path inside `[[path|alias]]`, or the text itself when it is not a link. */
-function linkTarget(value: unknown): string | undefined {
-  if (typeof value !== 'string' || !value.trim()) return undefined;
-  const match = /^\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|[^\]]*)?\]\]$/.exec(value.trim());
-  return (match ? match[1] : value).trim();
+/** A property's text. A link without quotation marks is a list in a list to YAML; it is read as the link it was meant to be. */
+function textOf(value: unknown): { text: string; isBare: boolean } {
+  const inner: unknown = Array.isArray(value) && value.length === 1 ? value[0] : undefined;
+  if (Array.isArray(inner)) return { text: `[[${inner.join(', ')}]]`, isBare: true };
+  return { text: typeof value === 'string' ? value : value === undefined || value === null ? '' : JSON.stringify(value), isBare: false };
 }
+
+/** A property's text, as a region is read from it. */
+export const propertyText = (value: unknown): string => textOf(value).text;
+
+/** A link to an image, however it is written. An address on the web is another person's. */
+export const linksImage = (text: string): boolean => isImage(/\[\[([^\]|#]+)/.exec(text)?.[1].trim() ?? '');
+/** A shape as this plugin writes it, or what is left of one: with numbers, so that “shape: polygon” is not taken for ours. */
+export const isShapeLike = (text: string): boolean => /^\W*(?:rect|polygon)\b.*\d/i.test(text) || /^\W*[\d.]+(?:[\s,;]+[-+]?[\d.]+){3}\W*$/.test(text);
+/** The signs of a region note that its properties show. */
+export function signsOf(properties: Record<string, unknown>): { id: boolean; image: boolean; shape: boolean } {
+  const id = properties[P.id];
+  return { id: typeof id === 'string' && !!id, image: linksImage(propertyText(properties[P.image])), shape: isShapeLike(propertyText(properties[P.shape])) };
+}
+
+/** A property as a template holds it, before a new note fills it in. Without quotation marks YAML reads {{title}} as a map in a map. */
+const isTemplate = (value: unknown) => /\{\{|<%/.test(propertyText(value)) || /^\[*\{"\{/.test(JSON.stringify(value) ?? '');
+
+const LINK = /^(\s*\[\[)([^\]|#]+)((?:#[^\]|]*)?(?:\|[^\]]*)?\]\]\s*)$/;
+/** The path inside `[[path|alias]]`, or the text itself when it is not a link. Empty when there is none. */
+export const linkTarget = (text: string): string => (LINK.exec(text)?.[2] ?? text).trim();
+/** The same link to another file: what is shown for it stays. */
+export const linkTo = (text: string, path: string): string => { const parts = LINK.exec(text); return parts ? `${parts[1]}${path}${parts[3]}` : `[[${path}]]`; };
+
+export const titleOf = (notePath: string): string => notePath.slice(notePath.lastIndexOf('/') + 1).replace(/\.md$/i, '');
 
 /**
  * The region a note describes: undefined when the note is not a region note, a BrokenRegion
- * when it is one whose image or shape cannot be read. `resolve` finds a link's file, as
- * Obsidian's metadata cache does, from the note's own folder.
+ * when it is one that cannot be shown. A name such as `region_id` can be another person's word for
+ * another thing, so it takes two signs of a region note: a region_id, a link to an image, a shape with
+ * numbers, the crop block (`hasBlock`). One is enough in a note that was a region before (`isKnown`).
+ * `resolve` finds a link's file, as Obsidian's metadata cache does, from the note's own folder.
  */
-export function readRegion(properties: Record<string, unknown>, resolve: (link: string) => string | undefined, notePath: string): Region | BrokenRegion | undefined {
-  const id = properties[P.id];
-  if (typeof id !== 'string' || !id) return undefined;
-  const imageLink = linkTarget(properties[P.image]);
-  if (!imageLink) return { id, notePath, problem: 'This region note has no image property.' };
-  const path = resolve(imageLink);
-  if (!path) return { id, notePath, problem: `The image “${imageLink}” is not in this vault.` };
-  let geometry: Geometry;
-  try { geometry = parseShape(properties[P.shape]); } catch (error) { return { id, notePath, problem: (error as Error).message }; }
+export function readRegion(properties: Record<string, unknown>, resolve: (link: string) => string | undefined, notePath: string, { hasBlock = false, isKnown = false } = {}): Region | BrokenRegion | undefined {
+  const { text: image, isBare } = textOf(properties[P.image]), link = linkTarget(image), given = properties[P.id];
+  let geometry: Geometry | undefined, shapeProblem = '';
+  try { geometry = parseShape(properties[P.shape]); } catch (error) { shapeProblem = (error as Error).message; }
+  if ([P.id, P.image, P.shape].some((key) => isTemplate(properties[key]))) return undefined;
+  const signs = Object.values(signsOf(properties)).filter(Boolean).length + (hasBlock ? 1 : 0);
+  if (signs < (isKnown ? 1 : 2) && !(typeof given === 'string' && given && link && geometry)) return undefined;
+  // Without quotation marks YAML splits a link at its commas, and forgets if a space came after them.
+  const [spaced, tight] = link ? [resolve(link), isBare ? resolve(link.replace(/, /g, ',')) : undefined] : [], path = spaced ?? tight;
+  if (typeof given !== 'string' || !given) return {
+    id: idFromPath(notePath), notePath, fault: 'id', found: propertyText(given), ...(geometry ? { geometry } : {}), ...(path ? { imagePath: path } : {}),
+    problem: propertyText(given) ? 'The region_id has no quotation marks, so Obsidian reads it as something other than text.' : `This note has ${geometry && link ? 'an image and a shape' : 'other parts of a region note'}, but no region_id.`,
+  };
+  const broken = (fault: BrokenRegion['fault'], problem: string, found: string, imagePath?: string): BrokenRegion => ({ id: given, notePath, fault, problem, found, ...(imagePath ? { imagePath } : {}), ...(geometry ? { geometry } : {}) });
+  if (!link) return broken('link', 'This region note has no image property.', image);
+  if (!path) return broken('image', `The image “${link}” is not in this vault.`, image);
+  if (isBare) return broken('link', 'The link in the image property has no quotation marks around it.', image, spaced && tight && spaced !== tight ? undefined : path);
+  if (/\.(md|canvas|base)$/i.test(path)) return broken('link', `The image property leads to “${path}”, which is not an image.`, image);
+  if (!geometry) return broken('shape', shapeProblem, propertyText(properties[P.shape]), path);
   const source: ImageRef = { path };
-  const sourceLink = linkTarget(properties[P.source]);
+  const sourceLink = linkTarget(propertyText(properties[P.source]));
   const articlePath = sourceLink ? resolve(sourceLink) : undefined;
   if (articlePath) source.articlePath = articlePath;
   const url = properties[P.url];
   if (typeof url === 'string' && /^https?:\/\//i.test(url)) source.originalUrl = url;
-  const title = notePath.slice(notePath.lastIndexOf('/') + 1).replace(/\.md$/i, '');
-  return { id, title, notePath, source, geometry };
+  return { id: given, title: titleOf(notePath), notePath, source, geometry };
 }
+
+/** Whether a note has all of a region: an id, a link and a good shape. The plugin writes unasked to no other note. */
+export const isWhole = (region: Region | BrokenRegion): boolean => !('problem' in region) || (!!region.geometry && (region.fault === 'image' || region.fault === 'link') && !!linkTarget(region.found ?? ''));
+
+/** Stands for the region_id of a note that has none that can be read. No real one has a slash. */
+export const idFromPath = (notePath: string): string => `/${notePath}`;
 
 /** A region note's full text: its properties, then the crop block, then room to write. */
 export function newRegionNote(region: Pick<Region, 'id' | 'source' | 'geometry'>, link: (path: string) => string): string {
@@ -81,32 +124,16 @@ export function newRegionNote(region: Pick<Region, 'id' | 'source' | 'geometry'>
 /** Writes a new shape into a region note's properties, as `processFrontMatter` hands them over. */
 export function setShape(properties: Record<string, unknown>, shape: string): void { properties[P.shape] = shape; }
 
-/** A shape property on one line: what stands before the value, its quote, the value, and what follows. */
-const SHAPE_LINE = new RegExp(`^(${P.shape}:[ \\t]+)(["']?)((?:rect|polygon) [-+0-9.,e \\t]*[0-9.])(\\2[ \\t]*(?:[ \\t]#.*)?)$`);
-/** Where that line is. Undefined when there is none, or the value goes on in the next line. */
-function findShape(text: string): { start: number; end: number; parts: RegExpExecArray } | undefined {
-  const properties = /^\uFEFF?---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(text);
-  if (!properties) return undefined;
-  let start = text.indexOf('\n') + 1;
-  const lines = properties[1].split('\n');
-  for (const [index, raw] of lines.entries()) {
-    const line = raw.replace(/\r$/, ''), parts = SHAPE_LINE.exec(line);
-    if (parts) return /^[ \t]+\S/.test(lines[index + 1] ?? '') ? undefined : { start, end: start + line.length, parts };
-    start += raw.length + 1;
-  }
-  return undefined;
-}
 /** The shape as a note's text holds it. Undefined when only a YAML parser can tell. */
-export const shapeOf = (text: string): string | undefined => findShape(text)?.parts[3];
+export function shapeOf(text: string): string | undefined { const found = propertyLine(text, P.shape); return typeof found === 'string' ? undefined : found.value; }
 /** The note's text with another shape in it. No other character changes: comments, quotes and order stay. */
 export function swapShape(text: string, shape: string): string {
-  const found = findShape(text);
-  return found ? `${text.slice(0, found.start)}${found.parts[1]}${found.parts[2]}${shape}${found.parts[4]}${text.slice(found.end)}` : text;
+  const found = propertyLine(text, P.shape);
+  return (typeof found === 'string' ? undefined : swapLines(text, found.line, lineWith(found.line, shape))?.text) ?? text;
 }
 
 /** A typed name as Obsidian writes it in a path: one form of each accent, and plain spaces. Nobody sees a difference. */
-// eslint-disable-next-line no-control-regex -- a pasted control character is not part of a name
-export const tidyName = (title: string): string => title.normalize('NFC').replace(/[\u00a0\u202f\x00-\x1f\x7f]/g, ' ').trim();
+export const tidyName = (title: string): string => title.normalize('NFC').replace(/[\u00a0\u202f\p{Cc}]/gu, ' ').trim();
 
 /**
  * The nearest name to `title` that works as a note's name on every system Obsidian runs on:
@@ -129,7 +156,7 @@ export function freeName(title: string, taken: (name: string) => boolean): strin
 
 /** The start of what the owner wrote in a region note: no properties, no crop block, one line, cut at a word. */
 export function excerpt(text: string, length = 160): string {
-  const body = text.replace(/^---\n[\s\S]*?\n---\n?/, '').replace(new RegExp(`\`\`\`${CROP_LANGUAGE}\\n\`\`\`\\n?`), '');
+  const body = text.slice(headOf(text)?.length ?? 0).replace(new RegExp(`\`\`\`${CROP_LANGUAGE}\\r?\\n\`\`\``), '');
   const line = body.replace(/\s+/g, ' ').trim();
   if (line.length <= length) return line;
   const cut = line.slice(0, length - 1);

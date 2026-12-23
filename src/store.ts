@@ -1,8 +1,10 @@
-import type { App, MarkdownView, TAbstractFile, TFile } from 'obsidian';
-import type { BrokenRegion, Geometry, ImageRef, KeptNote, PathSnapshot, Region, RestoredNote } from './types';
+import { parseYaml, type App, type MarkdownView, type TAbstractFile, type TFile } from 'obsidian';
+import type { BrokenRegion, Geometry, ImageRef, KeptNote, LastKnown, LineChange, NoteChange, NoteMove, PathSnapshot, Region, RestoredNote } from './types';
 import { ensureFolder } from './folders';
+import { geometryIsUsable } from './geometry';
 import { snapshotSourceName } from './image-paths';
-import { formatShape, freeName, newRegionNote, parseShape, readRegion, setShape, shapeOf, swapShape } from './region-note';
+import { CROP_LANGUAGE, P, formatShape, freeName, idFromPath, isShapeLike, isWhole, linkTarget, linksImage, newRegionNote, parseShape, propertyText, readRegion, setShape, shapeOf, signsOf, swapShape, titleOf } from './region-note';
+import { headOf, lineWith, propertyLine, swapLines, yamlOf } from './note-properties';
 import { isSameNote, linkTargets, rewriteLinks } from './note-links';
 
 /** The plugin's folder, and the index inside it that Image Graph reads. Neither name may change. */
@@ -16,7 +18,7 @@ function shortHash(text: string): string {
   return hash.toString(36).padStart(4, '0').slice(-4);
 }
 
-const isFile = (file: TAbstractFile | null): file is TFile => !!file && 'extension' in file;
+export const isFile = (file: TAbstractFile | null): file is TFile => !!file && 'extension' in file;
 const parentOf = (path: string) => (path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '');
 /** A note called `name` in `folder`, which is empty for the vault's root. */
 const pathIn = (folder: string, name: string) => (folder ? `${folder}/${name}.md` : `${name}.md`);
@@ -24,6 +26,9 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 
 const textOf = (bytes: ArrayBuffer) => new TextDecoder('utf-8', { ignoreBOM: true }).decode(bytes);
 const sameBytes = (a: ArrayBuffer, b: ArrayBuffer) => { const x = new Uint8Array(a), y = new Uint8Array(b); return x.length === y.length && x.every((byte, index) => byte === y[index]); };
+
+/** Where a YAML parser stopped, in lines of the note. The first line is the fence. */
+const lineOfFault = (error: unknown): string => { const line = /at line (\d+)/.exec(error instanceof Error ? error.message : '')?.[1]; return line ? ` The fault is in line ${Number(line) + 1}, or just before it.` : ''; };
 
 /**
  * A change that was not made, because the vault is no longer as it was. Nothing was written.
@@ -46,32 +51,56 @@ export class RegionStore {
   /** Which region each note path holds, readable or broken. */
   private idByPath = new Map<string, string>();
   private snapshot?: PathSnapshot;
+  /** What each region note held when it could last be read, by path. Kept over a restart in the index. */
+  private known = new Map<string, LastKnown>();
+  /** The size in bytes of each image the regions use: an image renamed outside Obsidian still has it. */
+  private sizes = new Map<string, number>();
+  /** The images of regions that were in the vault since Obsidian started. Any other missing one can be on its way. */
+  private here = new Set<string>();
+  /** Region notes that Obsidian does not show, by path. */
+  private hidden = new Map<string, BrokenRegion>();
+  /** The ids of notes that cannot be read now, each with the note's path. */
+  private held = new Map<string, string>();
 
   /** `folder` names where new region notes go; it is read at each creation, so a changed setting applies at once. */
   constructor(private readonly app: App, private readonly folder: () => string) {}
 
-  async load(): Promise<void> {
-    this.regions.clear(); this.broken.clear(); this.idByPath.clear(); this.snapshot = undefined;
-    const found: Array<{ file: TFile; region: Region | BrokenRegion }> = [];
+  /** Reads every note's properties from Obsidian's cache. `index` is the text of the last index, which knows what broken notes held. */
+  async load(index?: string): Promise<void> {
+    this.regions.clear(); this.broken.clear(); this.idByPath.clear(); this.held.clear(); this.snapshot = undefined;
+    this.recall(index);
+    const found: Array<{ file: TFile; region: Region | BrokenRegion }> = [], unread: TFile[] = [];
     for (const file of this.app.vault.getMarkdownFiles()) {
       const region = this.read(file);
-      if (region) found.push({ file, region });
+      if (region) found.push({ file, region }); else if (this.mayBeUnread(file)) unread.push(file);
     }
+    for (const file of unread) { const region = await this.inspect(file); if (region) found.push({ file, region }); }
     // A note copied with Obsidian's "Make a copy" carries its original's id. The shorter path
     // keeps it, which is the original, because Obsidian names a copy "Eyes 1".
     found.sort((a, b) => a.file.path.length - b.file.path.length || a.file.path.localeCompare(b.file.path));
+    // A note that cannot be read now still has its id, whichever path is shorter.
+    for (const { file, region } of found) if ('problem' in region && region.holds && !this.held.has(region.holds)) this.held.set(region.holds, file.path);
     for (const { file, region } of found) await this.adopt(file, region);
   }
 
   allRegions(): Region[] { return [...this.regions.values()].filter((region) => region !== undefined); }
-  brokenRegions(): BrokenRegion[] { return [...this.broken.values()]; }
+  /** Every region that cannot be shown now, with the reason. One whose image went away while Obsidian runs is still a region, but it is here too. */
+  brokenRegions(): BrokenRegion[] {
+    const away = this.allRegions().filter(({ source }) => !this.app.vault.getAbstractFileByPath(source.path)).map((region) => this.awayRegion(region)).filter((region) => region !== undefined);
+    return [...this.broken.values(), ...away, ...this.hidden.values()];
+  }
+  lastKnown(notePath: string): LastKnown | undefined { return this.known.get(notePath); }
+  /** The size an image has, or had when it was last there. */
+  sizeOf(imagePath: string): number | undefined { const file = this.app.vault.getAbstractFileByPath(imagePath); return isFile(file) ? file.stat.size : this.sizes.get(imagePath); }
+  /** Whether a region, shown or broken, needs this image. */
+  usesImage(path: string): boolean { return this.imagePaths().paths.includes(path); }
   getRegion(id: string): Region | undefined { return this.regions.get(id); }
   regionAt(notePath: string): Region | BrokenRegion | undefined { const id = this.idByPath.get(notePath); return id ? this.regions.get(id) ?? this.broken.get(id) : undefined; }
   regionsForImage(path: string): Region[] { return this.allRegions().filter((region) => region.source.path === path); }
 
-  /** The image paths the regions use, as one frozen snapshot until the regions change. */
+  /** The image paths the regions use, broken ones included, as one frozen snapshot until the regions change. */
   imagePaths(): PathSnapshot {
-    return this.snapshot ??= Object.freeze({ paths: Object.freeze([...new Set(this.allRegions().map((region) => region.source.path))]) });
+    return this.snapshot ??= Object.freeze({ paths: Object.freeze([...new Set([...this.allRegions().map((region) => region.source.path), ...[...this.broken.values(), ...this.hidden.values()].flatMap(({ notePath, imagePath }) => [imagePath, this.known.get(notePath)?.image]).filter((path) => path !== undefined)])]) });
   }
 
   /** Re-reads one note after it changed. True when the regions changed. */
@@ -80,7 +109,9 @@ export class RegionStore {
     let region = this.read(file);
     // An image that is away for a moment, by sync or by hand, does not end its regions.
     if (region && 'problem' in region && before && 'source' in before && before.id === region.id && !this.app.vault.getAbstractFileByPath(before.source.path)) region = this.read(file, before.source.path);
-    if (same(before, region)) return false;
+    if (!region && this.mayBeUnread(file)) region = await this.inspect(file);
+    // Of two notes that are not whole and have one id, the second is kept by its path.
+    if (same(before, before && region && before.id === idFromPath(file.path) ? { ...region, id: before.id } : region)) return this.learn(file, region);
     this.forget(file.path);
     if (region) await this.adopt(file, region);
     return true;
@@ -89,16 +120,35 @@ export class RegionStore {
   /** Re-reads one note after a file its links lead to came, went or moved. True when the regions changed. */
   async linksResolved(file: TFile): Promise<boolean> {
     const region = this.read(file);
-    return !!region && !('problem' in region) && this.noteChanged(file);
+    return !!region && (!('problem' in region) || !!region.takenBy) && this.noteChanged(file);
   }
+
+  /** Reads again what an image decides by its size. A file that comes in parts had another size when it was first seen. */
+  async imageChanged(path: string): Promise<boolean> {
+    let isNew = false;
+    for (const notePath of [...this.idByPath.keys()]) {
+      const region = this.regionAt(notePath), file = region && 'problem' in region && region.takenBy && [region.takenBy, region.imagePath].includes(path) ? this.app.vault.getAbstractFileByPath(notePath) : null;
+      if (isFile(file) && await this.noteChanged(file)) isNew = true;
+    }
+    return isNew;
+  }
+  /** Whether an image was in the vault since Obsidian started. */
+  wasHere(imagePath: string): boolean { return this.here.has(imagePath); }
 
   /** Follows an image or a source note to its new path. Obsidian changes the link in the region note, if it must, later. */
   fileRenamed(oldPath: string, path: string): boolean {
+    for (const last of this.known.values()) if (last.image === oldPath) last.image = path;
+    if (this.here.has(oldPath)) this.here.add(path);
+    const size = this.sizes.get(oldPath);
+    if (size !== undefined) { this.sizes.delete(oldPath); this.sizes.set(path, size); }
     const uses = this.allRegions().filter(({ source }) => source.path === oldPath || source.articlePath === oldPath);
     const now = (old: string) => (old === oldPath ? path : old);
     for (const region of uses) this.remember({ ...region, source: { ...region.source, path: now(region.source.path), ...(region.source.articlePath ? { articlePath: now(region.source.articlePath) } : {}) } });
     return uses.length > 0;
   }
+
+  /** Takes the size of an image that was deleted: as a deletion, a rename outside Obsidian looks the same. */
+  imageRemoved(file: TFile): void { if (this.usesImage(file.path)) this.sizes.set(file.path, file.stat.size); }
 
   noteRemoved(path: string): boolean {
     if (!this.idByPath.has(path)) return false;
@@ -107,6 +157,8 @@ export class RegionStore {
   }
 
   async noteRenamed(file: TFile, oldPath: string): Promise<boolean> {
+    const last = this.known.get(oldPath);
+    if (last) { this.known.delete(oldPath); this.known.set(file.path, last); }
     const moved = this.noteRemoved(oldPath);
     return (await this.noteChanged(file)) || moved;
   }
@@ -169,10 +221,7 @@ export class RegionStore {
   /** The region's note as it is now, unsaved words included, so it can be brought back or compared. */
   async keep(id: string): Promise<KeptNote> {
     const region = this.require(id), file = this.fileOf(region);
-    for (const leaf of this.app.workspace.getLeavesOfType('markdown')) {
-      const view = leaf.view as Partial<MarkdownView>;
-      if (view.file?.path === file.path) await view.save?.();
-    }
+    await this.saveOpen(file);
     const bytes = await this.app.vault.readBinary(file), { ctime, mtime } = file.stat;
     return { region, bytes, dates: { ctime, mtime }, ...this.filesOf(region), links: linkTargets(textOf(bytes), (path) => this.app.metadataCache.getFirstLinkpathDest(path, file.path)) };
   }
@@ -207,7 +256,7 @@ export class RegionStore {
     await this.app.vault.createBinary(path, bytes, count ? { ctime: dates.ctime, mtime: Date.now() } : dates);
     const now = (file?: TFile) => file && (this.alive(file) ?? this.app.metadataCache.getFirstLinkpathDest(file.name, path))?.path;
     const image = now(kept.image), article = now(kept.article);
-    if (!image) { this.remember({ id: region.id, notePath: path, problem: `The image “${region.source.path}” is not in this vault.` }); return { note: { ...kept, bytes }, followed: count }; }
+    if (!image) { this.remember({ id: region.id, notePath: path, fault: 'image', problem: `The image “${region.source.path}” is not in this vault.`, imagePath: region.source.path, geometry: region.geometry }); return { note: { ...kept, bytes }, followed: count }; }
     const source: ImageRef = { ...region.source, path: image };
     if (article) source.articlePath = article; else delete source.articlePath;
     const restored = { ...region, source };
@@ -223,6 +272,65 @@ export class RegionStore {
     throw new Refused('its note is not in the vault any more');
   }
 
+  /**
+   * Repairs a broken region's note: `edit` reads the note as it is at the moment of writing, and
+   * names the lines to change, or refuses. No other byte changes. `asIs` writes the lines with their own line ends.
+   */
+  async changeLines(file: TFile, id: string, edit: (text: string) => { before: string; after: string }, asIs = false): Promise<LineChange> {
+    await this.saveOpen(file);
+    const last = this.known.get(file.path);
+    let change: LineChange | undefined;
+    await this.app.vault.process(file, (text) => {
+      const lines = edit(text), next = swapLines(text, lines.before, lines.after, asIs);
+      if (next === undefined) throw new Refused('its properties were changed somewhere else');
+      change = { file, id, before: next.before, after: next.after, ...(last ? { last: { ...last } } : {}) };
+      return next.text;
+    });
+    return change!;
+  }
+
+  /** Gives a hidden note a name that Obsidian shows. Only while it still holds a region. */
+  async showHidden(notePath: string): Promise<NoteMove> {
+    if (!await this.readHidden(notePath)) throw new Refused('the hidden note is not there any more, or it was changed');
+    const folder = parentOf(notePath), name = freeName(titleOf(notePath), this.isTaken(folder));
+    return this.move({ from: notePath, to: pathIn(folder, name) });
+  }
+
+  /** Takes a repair back, or makes it again. Refuses when the note does not hold what the repair wrote. */
+  async turnBack(change: NoteChange, back: boolean): Promise<NoteChange> {
+    if ('from' in change) { if (back) await this.move({ from: change.to, to: change.from }); else await this.move(change); return change; }
+    const held = this.regions.get(change.id)?.notePath ?? this.broken.get(change.id)?.notePath, byId = held ? this.app.vault.getAbstractFileByPath(held) : null;
+    const file = this.alive(change.file) ?? (isFile(byId) ? byId : undefined);
+    if (!file) throw new Refused('its note is not in the vault any more');
+    const [before, after] = back ? [change.after, change.before] : [change.before, change.after];
+    const now = this.known.get(file.path);
+    // Before the write, because Obsidian can read the note before the write returns.
+    if (back && change.last) this.known.set(file.path, { ...change.last });
+    try { await this.changeLines(file, change.id, () => ({ before, after }), true); }
+    catch (error) { if (now) this.known.set(file.path, now); throw error; }
+    return { ...change, file };
+  }
+
+  /**
+   * Looks for region notes with a leading dot in their names, in the folders that hold regions:
+   * version 0.3.0 could make one. Obsidian does not list them, so they are read from the disk. Not part
+   * of `load`, because the disk is slow and nothing else waits for them. True when they changed.
+   */
+  async findHidden(): Promise<boolean> {
+    const folders = new Set([this.folder(), ...[...this.idByPath.keys()].map(parentOf)]), found = new Map<string, BrokenRegion>();
+    for (const folder of folders) {
+      if (folder && !this.app.vault.getAbstractFileByPath(folder)) continue;
+      const { files } = await this.app.vault.adapter.list(folder || '/');
+      for (const path of files.filter((path) => /(^|\/)\.[^/]*\.md$/i.test(path))) {
+        const region = await this.readHidden(path);
+        if (region) found.set(path, region);
+      }
+    }
+    if (same([...found], [...this.hidden])) return false;
+    this.hidden = found; this.snapshot = undefined;
+    return true;
+  }
+
   /** A new note beside the original, with the same image and shape and none of its text. */
   async duplicate(id: string): Promise<Region> {
     const region = this.require(id);
@@ -232,7 +340,37 @@ export class RegionStore {
   /** The cache Image Graph reads: index version 1, with the connections of the old model left empty. */
   indexText(): string {
     const regions = this.allRegions().map(({ id, title, notePath, source, geometry }) => ({ id, title, notePath, source, geometry }));
-    return `${JSON.stringify({ version: 1, regions, connections: [] }, null, 2)}\n`;
+    const lastKnown = this.rememberable();
+    return `${JSON.stringify({ version: 1, regions, connections: [], ...(lastKnown ? { lastKnown } : {}) }, null, 2)}\n`;
+  }
+  /** What only this plugin reads from the index: the size of each image, the link of each region, and what the notes that cannot be shown were. No property of the owner. */
+  private rememberable(): object | undefined {
+    const images: Record<string, number> = {};
+    for (const path of this.imagePaths().paths) { const size = this.sizeOf(path); if (size !== undefined) images[path] = size; }
+    const links: Record<string, string> = {}, regions: object[] = [];
+    for (const [notePath, id] of this.idByPath) {
+      const last = this.known.get(notePath);
+      if (!last) continue;
+      if (this.regions.get(id)) { if (last.link !== undefined) links[notePath] = last.link; } else regions.push({ notePath, ...last });
+    }
+    return Object.keys(images).length || Object.keys(links).length || regions.length ? { images, links, regions } : undefined;
+  }
+  /** Takes what an index says of the notes as they were. The notes are the record: what is damaged or strange in it says nothing. */
+  private recall(index?: string): void {
+    type Entry = Record<string, unknown>;
+    const entry = (value: unknown): Entry => (value && typeof value === 'object' && !Array.isArray(value) ? value as Entry : {}), list = (value: unknown): Entry[] => (Array.isArray(value) ? value.map(entry) : []);
+    let value: Entry;
+    try { value = entry(JSON.parse(index ?? '{}')); } catch { return; }
+    const last = entry(value.lastKnown), links = new Map(Object.entries(entry(last.links))), text = (part: unknown) => (typeof part === 'string' ? part : undefined);
+    for (const { notePath, id, source, geometry, ...held } of [...list(value.regions), ...list(last.regions)]) {
+      try {
+        const image = text(entry(source).path) ?? text(held.image), shape = geometry ? geometry as Geometry : parseShape(held.shape);
+        if (typeof notePath !== 'string' || typeof id !== 'string' || !image || !geometryIsUsable(shape)) continue;
+        const link = text(held.link) ?? text(links.get(notePath));
+        this.known.set(notePath, { id, image, geometry: shape, ...(link === undefined ? {} : { link }) });
+      } catch { /* An entry that is no region tells nothing. */ }
+    }
+    for (const [path, size] of Object.entries(entry(last.images))) if (typeof size === 'number') this.sizes.set(path, size);
   }
 
   /**
@@ -296,24 +434,154 @@ export class RegionStore {
     const properties = this.app.metadataCache.getFileCache(file)?.frontmatter;
     if (!properties) return undefined;
     const isAway = (link: string) => away?.split('/').pop() === link.split('/').pop();
-    return readRegion(properties, (link) => this.app.metadataCache.getFirstLinkpathDest(link, file.path)?.path ?? (isAway(link) ? away : undefined), file.path);
+    const region = readRegion(properties, (link) => this.app.metadataCache.getFirstLinkpathDest(link, file.path)?.path ?? (isAway(link) ? away : undefined), file.path, { isKnown: this.known.has(file.path) });
+    if (!region) return undefined;
+    if (!('problem' in region)) return this.onAnother(region, propertyText(properties[P.image])) ?? region;
+    if (region.fault !== 'image') return region;
+    const imagePath = this.whereWas(linkTarget(region.found ?? ''), file.path);
+    return imagePath ? { ...region, imagePath } : region;
   }
 
-  /** Takes a note's region, giving it a new id first when another note already holds that one. */
+  /**
+   * A region whose link, though nobody changed it, now finds another image with the name of its own:
+   * its own is gone, or Obsidian prefers the other. A link that the owner changed since is their word,
+   * and a file with the same size is the image itself, moved or copied.
+   */
+  private onAnother({ id, notePath, source, geometry }: Region, link: string): BrokenRegion | undefined {
+    const last = this.known.get(notePath), { path } = source;
+    if (!last || last.image === path || last.link !== linkTarget(link)) return undefined;
+    const isThere = !!this.app.vault.getAbstractFileByPath(last.image), had = this.sizeOf(last.image), has = this.sizeOf(path);
+    if (had === undefined || has === undefined || had === has) return undefined;
+    return { id, notePath, fault: 'image', problem: `${isThere ? `The image of this region is “${last.image}”.` : `The image “${last.image}” is not in this vault.`} The link now finds another image with its name, “${path}”.`, found: link, imagePath: last.image, takenBy: path, geometry };
+  }
+
+  /** A region that is still remembered though its image is not there. Undefined when its link has found another image. */
+  private awayRegion(region: Region): BrokenRegion | undefined {
+    const file = this.app.vault.getAbstractFileByPath(region.notePath), now = isFile(file) ? this.read(file) : undefined;
+    return now && 'problem' in now ? { ...now, imagePath: now.imagePath ?? region.source.path } : undefined;
+  }
+
+  /** Whether only a note's text can tell if it is a region note. Reads no file. */
+  private mayBeUnread(file: TFile): boolean {
+    const cache = this.app.metadataCache.getFileCache(file), sections = cache?.sections ?? [], [first] = sections, isKnown = this.known.has(file.path);
+    if (!cache) return false;
+    if (cache.frontmatter) {
+      // Obsidian's cache holds no language of a code block. It decides only beside one other sign. An image alone is
+      // common in other people's notes, so there the block must stand where the plugin puts it.
+      const { id, image, shape } = signsOf(cache.frontmatter);
+      return sections.some(({ type }) => type === 'code') && (isKnown || id || shape || (image && sections[1]?.type === 'code'));
+    }
+    // Properties that do not parse, or a first line “---” without a second.
+    return isKnown || (first?.position.start.line === 0 && (first.type === 'yaml' || first.type === 'thematicBreak'));
+  }
+
+  /** Reads such a note's text, to tell a region note from any other. */
+  private async inspect(file: TFile): Promise<Region | BrokenRegion | undefined> {
+    let text: string;
+    try { text = await this.app.vault.cachedRead(file); } catch { return undefined; }
+    // The note can have changed while it was read.
+    return this.read(file) ?? (this.mayBeUnread(file) ? this.readText(text, file.path) : undefined);
+  }
+
+  /** The region that a note's text describes, for a note that Obsidian's cache cannot tell about. */
+  readText(text: string, notePath: string): Region | BrokenRegion | undefined {
+    const head = headOf(text), last = this.known.get(notePath), broken = (problem: string): BrokenRegion => {
+      const written = /^["']?region_id["']?[ \t]*:[ \t]*["']?([^\s"'#]+)/m.exec(head ?? text)?.[1], holds = last?.id ?? written;
+      return { id: idFromPath(notePath), notePath, fault: 'properties', problem, ...(last ? { imagePath: last.image } : {}), ...(holds ? { holds } : {}) };
+    };
+    const gone = 'The properties of this note are gone. Obsidian can have an older version of it. To look for one, run the command “File recovery: Open local history”.';
+    const hasBlock = new RegExp(`^(?:\`{3,}|~{3,})[ \\t]*${CROP_LANGUAGE}\\b`, 'm').test(text);
+    // The signs in lines that no parser reads. The first of two lines with one name is enough.
+    const lineOf = (key: string) => new RegExp(`^["']?${key}["']?[ \\t]*:[ \\t]*(.*?)\\r?$`, 'm').exec(head ?? text)?.[1] ?? '', lines = [lineOf(P.id), lineOf(P.image), lineOf(P.shape)];
+    const signs = [!!lines[0], linksImage(lines[1]), isShapeLike(lines[2]), hasBlock].filter(Boolean).length;
+    const isOurs = signs >= (last ? 1 : 2) && !lines.some((line) => /\{\{|<%/.test(line));
+    if (head === undefined) {
+      if (/^\uFEFF?---[ \t]*\r?\n/.test(text)) return isOurs ? broken('The line “---” that ends the properties is missing.') : undefined;
+      // Without its properties such a note can also be one that writes about the block. It is a region note only when it was one.
+      if (!last || (text.trim() && !isOurs)) return undefined;
+      return broken(signs > (hasBlock ? 1 : 0) ? 'The line “---” before the properties is missing.' : gone);
+    }
+    let properties: unknown;
+    try { properties = parseYaml(yamlOf(head)) as unknown; } catch (error) { return isOurs ? broken(`Obsidian cannot read its properties.${lineOfFault(error)}`) : undefined; }
+    if (!properties || typeof properties !== 'object' || Array.isArray(properties)) return last && hasBlock ? broken(gone) : undefined;
+    return readRegion(properties as Record<string, unknown>, (link) => this.app.metadataCache.getFirstLinkpathDest(link, notePath)?.path, notePath, { hasBlock, isKnown: !!last });
+  }
+
+  private async readHidden(path: string): Promise<BrokenRegion | undefined> {
+    let region: Region | BrokenRegion | undefined;
+    try { region = this.readText(await this.app.vault.adapter.read(path), path); } catch { return undefined; }
+    // The hidden file that some sync programs keep beside a note is a copy, not a lost region.
+    if (!region || this.regions.get(region.id) || this.broken.has(region.id)) return undefined;
+    const imagePath = 'problem' in region ? region.imagePath : region.source.path;
+    return { id: idFromPath(path), notePath: path, fault: 'hidden', problem: 'The name of this note starts with a dot, so Obsidian does not show it.', ...(imagePath ? { imagePath } : {}), ...(region.geometry ? { geometry: region.geometry } : {}) };
+  }
+
+  private async move({ from, to }: NoteMove): Promise<NoteMove> {
+    const { adapter } = this.app.vault;
+    if (!await adapter.exists(from)) throw new Refused('its note is not there any more');
+    if (await adapter.exists(to)) throw new Refused(`another note is now at “${to}”. Rename or move that note, then try again`, true);
+    await adapter.rename(from, to);
+    return { from, to };
+  }
+
+  /** Writes what is typed in open tabs of a note, so that a change starts from the note as it is seen. */
+  private async saveOpen(file: TFile): Promise<void> {
+    for (const leaf of this.app.workspace.getLeavesOfType('markdown')) {
+      const view = leaf.view as Partial<MarkdownView>;
+      if (view.file?.path === file.path) await view.save?.();
+    }
+  }
+
+  /** The path of a missing image when it was last seen, from the link a note still has to it. */
+  private whereWas(link: string, notePath: string): string | undefined {
+    const isIt = (path: string) => path === link || path.endsWith(`/${link}`), last = this.known.get(notePath)?.image;
+    if (last && isIt(last)) return last;
+    const seen = [...this.sizes.keys()].filter((path) => isIt(path) && !this.app.vault.getAbstractFileByPath(path));
+    return seen.length === 1 ? seen[0] : undefined;
+  }
+
+  /**
+   * Takes a note's region, giving it a new id first when another note already holds that one. Only a
+   * whole region gets an id unasked: any other note can be another person's, so it is known by its path.
+   */
   private async adopt(file: TFile, region: Region | BrokenRegion): Promise<void> {
-    const holder = this.regions.get(region.id)?.notePath ?? this.broken.get(region.id)?.notePath;
-    if (holder && holder !== file.path) {
-      const id = `${region.id}-${shortHash(file.path)}`;
-      await this.app.fileManager.processFrontMatter(file, (properties: Record<string, unknown>) => { properties.region_id = id; });
+    const holder = this.regions.get(region.id)?.notePath ?? this.broken.get(region.id)?.notePath ?? this.held.get(region.id);
+    if (holder && holder !== file.path && !isWhole(region)) region = { ...region, id: idFromPath(file.path) };
+    else if (holder && holder !== file.path) {
+      const { id: shared } = region, id = `${shared}-${shortHash(file.path)}`;
+      let unusual = false;
+      await this.app.vault.process(file, (text) => {
+        const found = propertyLine(text, P.id);
+        if (typeof found === 'string') { unusual = true; return text; }
+        return (found.value === shared ? swapLines(text, found.line, lineWith(found.line, id))?.text : undefined) ?? text;
+      });
+      if (unusual) await this.app.fileManager.processFrontMatter(file, (properties: Record<string, unknown>) => { properties[P.id] = id; });
       region = { ...region, id };
     }
     this.remember(region);
+    this.learn(file, region);
   }
 
   private remember(region: Region | BrokenRegion): void {
-    if ('problem' in region) this.broken.set(region.id, region); else this.regions.set(region.id, region);
+    if ('problem' in region) { this.broken.set(region.id, region); if (region.holds && !this.held.has(region.holds)) this.held.set(region.holds, region.notePath); }
+    else {
+      this.regions.set(region.id, region); this.known.set(region.notePath, { ...this.known.get(region.notePath), id: region.id, image: region.source.path, geometry: region.geometry });
+      const size = this.sizeOf(region.source.path);
+      if (size !== undefined) this.sizes.set(region.source.path, size);
+    }
+    const image = 'problem' in region ? region.imagePath : region.source.path;
+    if (image && this.app.vault.getAbstractFileByPath(image)) this.here.add(image);
     this.idByPath.set(region.notePath, region.id);
     this.snapshot = undefined;
+  }
+
+  /** Keeps the link of a region that can be shown, to tell later if the owner changed it. True when it is another one. */
+  private learn(file: TFile, region?: Region | BrokenRegion): boolean {
+    const last = this.known.get(file.path), properties = this.app.metadataCache.getFileCache(file)?.frontmatter;
+    if (!region || 'problem' in region || !last || !properties) return false;
+    const link = linkTarget(propertyText(properties[P.image])), isNew = link !== last.link;
+    last.link = link;
+    return isNew;
   }
 
   private forget(path: string): void {
@@ -321,7 +589,8 @@ export class RegionStore {
     if (!id) return;
     this.idByPath.delete(path);
     if (this.regions.get(id)?.notePath === path) this.regions.set(id, undefined);
-    if (this.broken.get(id)?.notePath === path) this.broken.delete(id);
+    const broken = this.broken.get(id);
+    if (broken?.notePath === path) { this.broken.delete(id); if (broken.holds && this.held.get(broken.holds) === path) this.held.delete(broken.holds); }
     this.snapshot = undefined;
   }
 
@@ -338,8 +607,10 @@ export class RegionStore {
   }
 
   /** A wikilink, because Obsidian tracks and renames only wikilinks in properties. */
-  private link(path: string, from: string): string {
+  private link(path: string, from: string): string { return `[[${this.linkText(path, from)}]]`; }
+  /** The shortest path that leads to a file from a note. */
+  linkText(path: string, from: string): string {
     const file = this.app.vault.getAbstractFileByPath(path);
-    return `[[${isFile(file) ? this.app.metadataCache.fileToLinktext(file, from, true) : path}]]`;
+    return isFile(file) ? this.app.metadataCache.fileToLinktext(file, from, true) : path;
   }
 }

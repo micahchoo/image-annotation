@@ -1,13 +1,17 @@
 import { App, ButtonComponent, type Editor, FuzzySuggestModal, MarkdownRenderChild, MarkdownView, Menu, Modal, Notice, Platform, Plugin, TFile, type WorkspaceLeaf } from 'obsidian';
-import type { ImageRef, Region } from './types';
+import type { BrokenRegion, ImageRef, Region } from './types';
 import { INDEX_PATH, ROOT, RegionStore } from './store';
-import { appendEmbed, CROP_LANGUAGE, embedInsertion } from './region-note';
+import { appendEmbed, CROP_LANGUAGE, embedInsertion, linkTarget } from './region-note';
 import { renderCrop, type CropHost } from './crop-block';
 import { articleImages, ImageCandidate, imageSize, isImage, prepareImage } from './media';
 import { scanMediaCleanup, trashUnusedMedia, type MediaCleanupOptions } from './media-cleanup';
 import { EDITOR_VIEW, ImageEditorView, type EditorState } from './editor-view';
 import { DEFAULT_SETTINGS, keepFoldersFresh, SettingsTab, type Settings } from './settings';
 import { ensureFolder } from './folders';
+import { RegionHistory } from './history';
+import { BrokenWatch } from './broken-watch';
+import { REPAIR_VIEW, RepairView } from './repair-view';
+import { counted } from './repairs';
 
 /** A copy of a pre-0.2 index, kept once before the first cache write replaces it. Its regions had no notes. */
 const OLD_INDEX=`${ROOT}/index-0.1.json`;
@@ -24,6 +28,12 @@ class Picker<T> extends FuzzySuggestModal<T> {
 export default class ImageAnnotationPlugin extends Plugin implements CropHost {
  store!:RegionStore;
  settings:Settings={...DEFAULT_SETTINGS};
+ /** The repairs made since Obsidian started. It is not the tab's own, so a closed tab does not take the way back with it. */
+ repairs!:RegionHistory;
+ watch!:BrokenWatch;
+ /** False until the notes are read. Until then nothing can be said about what is broken. */
+ isReady=false;
+ private imagesTimer:number|undefined;
  /** The notes the owner was last in, latest first: Insert puts a region in the first that is not itself a region. */
  private recentNotes:WorkspaceLeaf[]=[];
  private detailsTimer:number|undefined;
@@ -36,6 +46,11 @@ export default class ImageAnnotationPlugin extends Plugin implements CropHost {
  async onload(){
   this.settings={...DEFAULT_SETTINGS,...(await this.loadData() as Partial<Settings>|null)};
   this.store=new RegionStore(this.app,()=>this.settings.regionFolder);
+  this.repairs=new RegionHistory(this.store,path=>this.linkingNotes(path).length);
+  const sign=this.addStatusBarItem();sign.addClass('mod-clickable');sign.hide();this.registerDomEvent(sign,'click',()=>this.openRepair());
+  this.watch=new BrokenWatch(this.app,this.store,fresh=>this.tellBroken(fresh),unseen=>{sign.toggle(unseen>0);sign.setText(`${counted(unseen,'region')} to repair`);});
+  this.registerView(REPAIR_VIEW,leaf=>new RepairView(leaf,this));
+  this.addCommand({id:'repair-regions',name:'Repair image regions',callback:()=>this.openRepair()});
   const settingsTab=new SettingsTab(this.app,this);this.addSettingTab(settingsTab);
   keepFoldersFresh(this.app,settingsTab,ref=>this.registerEvent(ref));
   this.registerView(EDITOR_VIEW,leaf=>new ImageEditorView(leaf,this));
@@ -51,7 +66,7 @@ export default class ImageAnnotationPlugin extends Plugin implements CropHost {
   this.registerEvent(this.app.workspace.on('file-menu',(menu,file)=>{
    if(file instanceof TFile&&isImage(file.path))this.addImageMenuItem(menu,{value:file.path,label:file.basename});
   }));
-  this.registerDomEvent(document,'contextmenu',(event:MouseEvent)=>{
+  this.registerDomEvent(this.app.workspace.containerEl.ownerDocument,'contextmenu',(event:MouseEvent)=>{
    const element=event.target;
    if(!(element instanceof HTMLImageElement)||!element.closest('.markdown-preview-view, .markdown-source-view'))return;
    const article=this.app.workspace.getActiveFile();
@@ -75,15 +90,19 @@ export default class ImageAnnotationPlugin extends Plugin implements CropHost {
   });
   // The metadata cache holds every note's properties only once the layout is ready.
   this.app.workspace.onLayoutReady(()=>this.run(async()=>{
-   await this.store.load();this.regionsChanged();
+   const index=this.app.vault.getAbstractFileByPath(INDEX_PATH);
+   await this.store.load(index instanceof TFile?await this.app.vault.read(index):undefined);this.isReady=true;this.regionsChanged();
    // Any note can change what a region row shows: its own text, or a new embed of it elsewhere.
    this.registerEvent(this.app.metadataCache.on('changed',file=>this.run(async()=>{if(await this.store.noteChanged(file))this.regionsChanged(file.path);else this.detailsChanged();})));
    // An image that comes back, or a link that now leads elsewhere, changes no note, so nothing above tells.
    this.registerEvent(this.app.metadataCache.on('resolve',file=>this.run(async()=>{if(await this.store.linksResolved(file))this.regionsChanged(file.path);})));
-   this.registerEvent(this.app.vault.on('delete',file=>{if(this.store.noteRemoved(file.path))this.regionsChanged(file.path);}));
-   this.registerEvent(this.app.vault.on('rename',(file,oldPath)=>this.run(async()=>{if(!(file instanceof TFile))return;const used=this.store.fileRenamed(oldPath,file.path);if(await this.store.noteRenamed(file,oldPath)||used)this.regionsChanged(used?undefined:file.path);})));
+   this.registerEvent(this.app.vault.on('create',file=>{if(isImage(file.path))this.imagesChanged(file.path);}));
+   this.registerEvent(this.app.vault.on('modify',file=>this.run(async()=>{if(!isImage(file.path))return;if(await this.store.imageChanged(file.path)){this.regionsChanged();return;}if(this.store.usesImage(file.path))this.indexChanged();this.redrawList();})));
+   this.registerEvent(this.app.vault.on('delete',file=>{if(file instanceof TFile&&isImage(file.path)){this.store.imageRemoved(file);this.imagesChanged(file.path);}if(this.store.noteRemoved(file.path))this.regionsChanged(file.path);}));
+   this.registerEvent(this.app.vault.on('rename',(file,oldPath)=>this.run(async()=>{if(!(file instanceof TFile))return;this.watch.renamed(oldPath,file.path);const used=this.store.fileRenamed(oldPath,file.path);if(await this.store.noteRenamed(file,oldPath)||used)this.regionsChanged(used?undefined:file.path);})));
+   if(await this.store.findHidden().catch(()=>false))this.regionsChanged();
   }));
-  this.register(()=>window.clearTimeout(this.indexTimer));
+  this.register(()=>{window.clearTimeout(this.indexTimer);window.clearTimeout(this.imagesTimer);this.watch.stop();});
  }
  onunload(){for(const modal of this.modals)modal.close();this.modals.clear();this.crops.clear();window.clearTimeout(this.detailsTimer);}
  private addImageMenuItem(menu:Menu,candidate:ImageCandidate){
@@ -96,14 +115,41 @@ export default class ImageAnnotationPlugin extends Plugin implements CropHost {
    if(Platform.isPhone)item.setSection('image');
   });
  }
+ /** An image came or went. No note changed, so the crops, the editors and the lists do not know yet. Many at once are one redraw. */
+ private imagesChanged(path:string){
+  this.watch.changed();
+  if(!this.store.usesImage(path))return;
+  window.clearTimeout(this.imagesTimer);this.imagesTimer=window.setTimeout(()=>this.regionsChanged(),200);
+ }
+ /** Says once that regions broke, with the way to the list. */
+ private tellBroken(fresh:BrokenRegion[]){
+  const names=new Set(fresh.map(({fault,imagePath,found})=>fault==='image'&&!(imagePath&&this.resourceUrl(imagePath))?imagePath??linkTarget(found??''):'')),count=counted(fresh.length,'region'),[name]=names;
+  const notice=new Notice(createFragment(part=>{
+   part.createDiv({text:`${count} cannot be shown${names.size===1&&name?`: the image “${name}” is not in this vault`:''}. What you wrote is still in the ${fresh.length===1?'note':'notes'}.`});
+   part.createEl('button',{text:'Repair…',cls:'ia-notice-button'}).addEventListener('click',()=>{notice.hide();this.openRepair(fresh.length===1?fresh[0].notePath:undefined);});
+  }),15000);
+ }
+ /** Opens the list of regions to repair, at one note's card when a path is given. */
+ openRepair(notePath?:string){this.run(async()=>{
+  const leaf=this.app.workspace.getLeavesOfType(REPAIR_VIEW)[0]??this.app.workspace.getLeaf('tab');
+  await leaf.setViewState({type:REPAIR_VIEW,active:true});await this.app.workspace.revealLeaf(leaf);
+  if(!(leaf.view instanceof RepairView))return;
+  if(notePath)leaf.view.show(notePath);else leaf.view.focusList();
+ });}
+ /** The regions of a missing image were led to another. A tab that was on the old one goes with them. */
+ imageReplaced(oldPath:string,path:string){if(!this.resourceUrl(oldPath))for(const editor of this.editors())editor.follow(oldPath,path);}
+ /** Runs an action whose failure the owner sees, and which the caller can do without. */
+ async attempt<T>(action:()=>Promise<T>):Promise<T|undefined>{try{return await action();}catch(error){new Notice(`Image Annotation: ${message(error)}`,8000);return undefined;}}
  run(action:()=>Promise<unknown>){void action().catch(e=>new Notice(`Image Annotation: ${message(e)}`,8000));}
  private editors(){return this.app.workspace.getLeavesOfType(EDITOR_VIEW).map(leaf=>leaf.view).filter((view):view is ImageEditorView=>view instanceof ImageEditorView);}
  /** Redraws the crops of one region note, or of all when no path is given, the open editors, and the index. */
  regionsChanged(path?:string){
   for(const [notePath,draws] of this.crops)if(!path||notePath===path)for(const draw of draws)draw();
   for(const editor of this.editors())editor.refresh();
-  window.clearTimeout(this.indexTimer);this.indexTimer=window.setTimeout(()=>this.run(()=>this.writeIndex()),500);
+  this.redrawList();this.watch.changed();this.indexChanged();
  }
+ private redrawList(){for(const {view} of this.app.workspace.getLeavesOfType(REPAIR_VIEW))if(view instanceof RepairView)view.refresh();}
+ private indexChanged(){window.clearTimeout(this.indexTimer);this.indexTimer=window.setTimeout(()=>this.run(()=>this.writeIndex()),500);}
  /** `index.json` is a cache for Image Graph. The region notes are the record; this file only mirrors them. */
  private async writeIndex(){
   const text=this.store.indexText();
@@ -134,7 +180,7 @@ export default class ImageAnnotationPlugin extends Plugin implements CropHost {
  /** Opens the editor on a region's image with the region selected. Image Graph calls this. */
  openRegion(id:string){this.run(async()=>{
   const region=this.store.getRegion(id);if(!region){new Notice('This region could not be found. Its note may have been deleted.');return;}
-  const url=this.resourceUrl(region.source.path);if(!url){new Notice(`The image “${region.source.path}” is not in this vault.`);return;}
+  const url=this.resourceUrl(region.source.path);if(!url){this.openRepair(region.notePath);return;}
   await this.showEditor({...region.source,selectedId:id});
  });}
  async openArticle(source:ImageRef){await this.app.workspace.openLinkText(source.articlePath??source.path,'',true);}

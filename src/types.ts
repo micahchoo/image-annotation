@@ -15,8 +15,40 @@ export interface Region { id: string; title: string; notePath: string; source: I
 export interface KeptNote { region: Region; bytes: ArrayBuffer; dates: { ctime: number; mtime: number }; image?: TFile; article?: TFile; links: Map<string, TFile> }
 /** A note brought back. `region` is undefined when its image is not in the vault; `followed` counts the links changed. */
 export interface RestoredNote { note: KeptNote; region?: Region; followed: number }
-/** A region note whose image or shape cannot be read. It is shown, never guessed at. */
-export interface BrokenRegion { id: string; notePath: string; problem: string }
+/**
+ * What keeps a region from being shown, named for the part that is wrong:
+ * - `image`: the image is not in the vault, or the link now finds another image with its name;
+ * - `link`: the image property names no image;
+ * - `shape`: the shape is not one inside the image;
+ * - `id`: there is no region_id;
+ * - `properties`: the properties cannot be read at all;
+ * - `hidden`: the note's name starts with a dot, so Obsidian does not show it.
+ */
+export type Fault = 'image' | 'link' | 'shape' | 'id' | 'properties' | 'hidden';
+/** A region note that cannot be read as a region, and why. It is shown, never guessed at. */
+export interface BrokenRegion {
+ /** Its region_id. Made from its path when it has none, or when it cannot be read. */
+ id: string; notePath: string; fault: Fault;
+ /** The reason, in words for the owner. */
+ problem: string;
+ /** What the property that is wrong holds, as read. A repair goes on only while it still does. */
+ found?: string;
+ /** Its image: where it is, or where it was when it was last there. */
+ imagePath?: string;
+ /** The region_id that the note had, or still has in lines that cannot be read. No other note may take it. */
+ holds?: string;
+ /** Another image with the name of its own, which its link finds now though nobody changed the link. */
+ takenBy?: string;
+ /** Its shape, when that can be read. */
+ geometry?: Geometry;
+}
+/** What a region note held when it could last be read. It is what a repair proposes from. */
+export interface LastKnown { id: string; image: string; geometry: Geometry; /** The link that led to the image, as the note held it. */ link?: string }
+/** One or more whole lines of a note's properties, as they were and as they are now, with the line ends of the file. */
+export interface LineChange { file: TFile; id: string; before: string; after: string; /** What was known of the note before, so that an undo brings the question back too. */ last?: LastKnown }
+/** A hidden note given a name that Obsidian shows. */
+export interface NoteMove { from: string; to: string }
+export type NoteChange = LineChange | NoteMove;
 /**
  * Every image path the regions use, frozen, from the store. Media cleanup may
  * hold one across a whole operation and read it once: the store hands over a
@@ -59,6 +91,8 @@ export interface RegionEditorOptions {
  dragText?(region: Region): string;
  /** Fills the selected region's row in the list. */
  renderDetails?(region: Region, el: HTMLElement): void;
+ /** Says above the list what the list cannot show. Asked again when the regions change. */
+ renderNotice?(el: HTMLElement): void;
 }
 export interface RegionEditorHandle {
  destroy(): void;

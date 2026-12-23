@@ -83,6 +83,32 @@ If you hold Ctrl+Z while you draw a polygon, it stops when the points are gone. 
 Each editor tab has its own history of up to 100 changes for each image. Two tabs on one image each undo their own changes.
 The history ends when you close the tab, restart Obsidian, or turn off or update the plugin.
 
+## Repair regions that cannot be shown
+
+A region needs its image, and properties that can be read. If one of them is wrong, the region leaves the editor, but its note keeps your words.
+A notice tells you once. If the image was not there since Obsidian started, the notice comes after Obsidian was open for ten minutes, because a sync can still bring the image. To see the list at any time, run **Image Annotation: Repair image regions**, or select **Repair…** in the region's note or in the editor.
+
+| What happened | What the plugin proposes |
+| --- | --- |
+| The image was renamed or moved outside Obsidian, or deleted | An image with the same name, or with the same size in bytes. You can choose another |
+| The shape cannot be read, or goes outside the image | The shape you wrote without its fault, the shape it had before, or the whole image |
+| Another image now has the name of an image that is gone | That image, or another. You decide |
+| The note has no `region_id` | The one it had, or a new one |
+| The image link has no quotation marks | The same link with quotation marks |
+| Obsidian cannot read the properties | A change of the lines at fault, which it shows first |
+| All properties of the note are gone | Nothing. Obsidian's File recovery can have an older version of the note |
+| The note's name starts with a dot | The nearest name that Obsidian shows |
+
+The outlines on a proposed image are your regions. If they do not fit the picture, it is not the right image.
+Nothing is written until you select a button. **Repair those** takes, in one step, only the repairs that are certain: a `region_id`, quotation marks around a link, or a hidden name.
+It never takes an image. Two pictures can have the same name and the same size, so look at each one first. One button then repairs all regions of that image.
+
+A proposal from before, such as the old shape, comes from `Image Annotation/index.json`. If that file was deleted, or the region broke before version 0.5, there may be none.
+An image that you moved to another folder often needs no repair, because a link with only a name still finds it.
+
+Press Ctrl+Z, or select **Undo**, to take a repair back. This works until you restart Obsidian, even if you close the list.
+If a repair could change another property, the plugin does not propose it. Open the note and correct it.
+
 ## Editor keys
 
 | Key | Action |
@@ -132,18 +158,18 @@ The plugin also uses this folder:
 
 ```text
 Image Annotation/
-  index.json   a copy of the regions, for Image Graph
+  index.json   a copy of the regions, for Image Graph and for repairs
   Media/       local copies of web images, named "<source note> - image - b2df.jpg"
 ```
 
-The region notes are the record. The plugin rewrites `index.json` from them, so you do not need to keep it.
+The region notes are the record. The plugin rewrites `index.json` from them. It also keeps the last shape, image and `region_id` of broken notes, to repair them.
 Each region is its own file, so sync merges changes to different regions without conflict.
 
 A web image saved from two notes is one local copy: the plugin compares the image's content, not its name.
 
 A copy of a region note made with **Make a copy** becomes a separate region with its own `region_id`.
 
-Rename images inside Obsidian while the plugin is enabled, so the `image` property follows.
+Rename images inside Obsidian while the plugin is enabled, so the `image` property follows. If you did it elsewhere, see [Repair regions that cannot be shown](#repair-regions-that-cannot-be-shown).
 Changes to an image's content can invalidate a region's shape.
 
 ## Web images and privacy

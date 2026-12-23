@@ -55,6 +55,11 @@ To take a change back, press Ctrl+Z (Cmd+Z on a Mac) or select **Undo** in the e
 Undo also brings back a deleted region, with everything you wrote in its note.
 Each editor tab undoes its own changes, until you close it.
 
+## If a region is not shown
+
+If an image is renamed outside Obsidian, or a property is damaged, its regions cannot be shown. Your words stay in their notes.
+The plugin tells you once. Run **Image Annotation: Repair image regions** to see each region, the reason, and a repair to accept or undo.
+
 ## The region note
 
 | Property | What it holds |

@@ -57,7 +57,7 @@ const items = () => Array.from(host.querySelectorAll<HTMLElement>('.region-edito
 
 beforeEach(() => {
   (globalThis as unknown as { createEl: (tag: string) => HTMLElement }).createEl = (tag) => document.createElement(tag);
-  HTMLElement.prototype.setCssStyles = function (styles) { Object.assign(this.style, styles); };
+  window.activeDocument = document;
   host = document.createElement('div'); document.body.append(host); menus.length = 0;
 });
 afterEach(() => { handle?.destroy(); host.remove(); });
@@ -69,6 +69,11 @@ describe('the first thing a new owner sees', () => {
     expect(tool('select').getAttribute('aria-pressed')).toBe('false');
     expect(q('.region-editor__status').textContent).toMatch(/drag/i);
     expect(q('.region-editor__empty').textContent).toMatch(/no regions/i);
+  });
+
+  it('does not say “No regions yet” above a region that cannot be shown', () => {
+    mount([], { renderNotice: (el) => { el.append('1 region of this image cannot be shown.'); el.append(document.createElement('button')); } });
+    expect(q('.region-editor__notice').hidden).toBe(false); expect(q('.region-editor__empty').hidden).toBe(true);
   });
 
   it('starts with the select tool when the image already has regions', () => {
@@ -336,9 +341,9 @@ describe('a finger on the image', () => {
 
   it('marks the image, and only the image, as a place where Obsidian must not start a sidebar swipe', () => {
     mountTouch();
-    expect(q('.region-editor__stage').style.touchAction).toBe('none');
-    expect(q('.region-editor__viewport').style.touchAction).toBe('');
-    expect(q('.region-editor').style.touchAction).toBe('');
+    expect(q('.region-editor__stage').dataset.ignoreSwipe).toBe('true');
+    expect(q('.region-editor__viewport').dataset.ignoreSwipe).toBeUndefined();
+    expect(q('.region-editor').dataset.ignoreSwipe).toBeUndefined();
   });
 
   it('draws a rectangle, and names it with buttons, because a phone has no Esc key', async () => {

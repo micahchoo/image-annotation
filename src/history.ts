@@ -1,4 +1,4 @@
-import type { EditorHistory, Geometry, HistoryStep, ImageRef, KeptNote, Region } from './types';
+import type { EditorHistory, Geometry, HistoryStep, ImageRef, KeptNote, NoteChange, Region } from './types';
 import { Refused, type RegionStore } from './store';
 import { isTranslation } from './geometry';
 
@@ -8,13 +8,15 @@ const LIMIT = 100;
 /** One change, with what is needed to take it back, and to check first that it still stands. */
 type Step =
   | { kind: 'made' | 'deleted'; what: string; note: KeptNote }
-  | { kind: 'changed'; what: string; id: string; title: string; name?: Swap; shape?: Swap };
+  | { kind: 'changed'; what: string; id: string; title: string; name?: Swap; shape?: Swap }
+  | { kind: 'repaired'; what: (count: number) => string; changes: NoteChange[] };
 interface Swap { before: string; after: string }
 
-const titleOf = (step: Step) => (step.kind === 'changed' ? step.title : step.note.region.title);
+const reasonOf = (error: unknown) => (error instanceof Error ? error.message : String(error)).replace(/\.$/, '');
+const titleOf = (step: Exclude<Step, { kind: 'repaired' }>) => (step.kind === 'changed' ? step.title : step.note.region.title);
 
 /**
- * The changes one editor made to one image, and the way back through them. Every change goes
+ * The changes one editor made to one image, or the repair list to any note, and the way back through them. Every change goes
  * through here, so none can miss the history. Undo looks at the note first: it takes a change
  * back only where the note still holds what the change wrote, and otherwise refuses and says why.
  * A change made anywhere else is never in the history, so it is never undone.
@@ -22,6 +24,8 @@ const titleOf = (step: Step) => (step.kind === 'changed' ? step.title : step.not
 export class RegionHistory implements EditorHistory {
   private done: Step[] = [];
   private undone: Step[] = [];
+  /** The step under way. A second list that asks for the same meanwhile gets the same answer. */
+  private going?: { way: 'undo' | 'redo'; step: Promise<HistoryStep | undefined> };
 
   /** `linksTo` counts the notes that link to a region note, to say what a delete leaves behind. */
   constructor(private readonly store: RegionStore, private readonly linksTo: (notePath: string) => number) {}
@@ -61,6 +65,22 @@ export class RegionHistory implements EditorHistory {
     return `Deleted “${region.title}”. ${this.leftBehind(links)}Undo brings it back.`;
   }
 
+  /**
+   * Makes one repair of many notes: one step to take back. A note that refuses is left as it is,
+   * and does not stop the others. Returns the notes changed, and the reasons for the rest.
+   */
+  async repair(what: (count: number) => string, work: Array<() => Promise<NoteChange>>): Promise<{ changes: NoteChange[]; refused: string[] }> {
+    await this.going?.step.catch(() => undefined);
+    const { done, failed } = await this.each(work, (change) => change());
+    if (done.length) this.record({ kind: 'repaired', what, changes: done });
+    return { changes: done, refused: failed.map(({ error }) => reasonOf(error)) };
+  }
+  private async each<T>(items: T[], act: (item: T) => Promise<NoteChange>) {
+    const done: NoteChange[] = [], failed: Array<{ item: T; error: unknown }> = [];
+    for (const item of items) try { done.push(await act(item)); } catch (error) { failed.push({ item, error }); }
+    return { done, failed };
+  }
+
   /** What the next undo or redo is about, such as “move of “Eyes””. Undefined when there is none. */
   next(way: 'undo' | 'redo'): string | undefined {
     const step = (way === 'undo' ? this.done : this.undone).at(-1);
@@ -71,24 +91,42 @@ export class RegionHistory implements EditorHistory {
   redo(): Promise<HistoryStep | undefined> { return this.go('redo', this.undone, this.done); }
 
   private async go(way: 'undo' | 'redo', from: Step[], to: Step[]): Promise<HistoryStep | undefined> {
+    if (this.going?.way === way) return this.going.step;
+    if (this.going) await this.going.step.catch(() => undefined);
+    const going = this.going = { way, step: this.take(way, from, to) };
+    try { return await going.step; } finally { if (this.going === going) this.going = undefined; }
+  }
+  private async take(way: 'undo' | 'redo', from: Step[], to: Step[]): Promise<HistoryStep | undefined> {
     const step = from.at(-1);
     if (!step) return undefined;
     const what = this.describe(step);
     try {
-      const { step: turned, region, says } = await this.turn(step, way === 'undo');
-      from.pop(); to.push(turned);
-      return { region, message: `${way === 'undo' ? 'Undid' : 'Redid'} the ${what}.${says ? ` ${says}` : ''}` };
+      const { step: turned, left, region, says } = await this.turn(step, way === 'undo');
+      from.splice(from.indexOf(step), 1, ...(left ? [left] : [])); to.push(turned);
+      return { region, message: `${way === 'undo' ? 'Undid' : 'Redid'} the ${turned.kind === 'repaired' ? this.describe(turned) : what}.${says ? ` ${says}` : ''}` };
     } catch (error) {
       // A step that can never be taken back would stand in front of all the older ones.
       const lost = error instanceof Refused && !error.retry;
-      if (lost) from.pop();
-      const reason = error instanceof Error ? error.message : String(error);
-      throw new Error(`Did not ${way} the ${what}: ${reason.replace(/\.$/, '')}.${lost ? ' Nothing was changed.' : ''}`);
+      if (lost) from.splice(from.indexOf(step), 1);
+      throw new Error(`Did not ${way} the ${what}: ${reasonOf(error)}.${lost ? ' Nothing was changed.' : ''}`);
     }
   }
 
-  /** Takes a step back, or makes it again. Returns the step as it must be to turn it the other way. */
-  private async turn(step: Step, back: boolean): Promise<{ step: Step; region?: Region; says?: string }> {
+  /**
+   * Takes a step back, or makes it again. Returns the step as it must be to turn it the other way,
+   * and in `left` the part that was refused and can be asked again.
+   */
+  private async turn(step: Step, back: boolean): Promise<{ step: Step; left?: Step; region?: Region; says?: string }> {
+    if (step.kind === 'repaired') {
+      const notes = back ? [...step.changes].reverse() : step.changes;
+      const { done, failed } = await this.each(notes, (change) => this.store.turnBack(change, back)), inOrder = (changes: NoteChange[]) => (back ? changes.reverse() : changes);
+      const again = failed.filter(({ error }) => !(error instanceof Refused) || error.retry), first = again[0] ?? failed[0];
+      if (!done.length) throw first.error;
+      return {
+        step: { ...step, changes: inOrder(done) }, left: again.length ? { ...step, changes: inOrder(again.map(({ item }) => item)) } : undefined,
+        says: failed.length ? `${failed.length === 1 ? '1 note was' : `${failed.length} notes were`} not changed: ${reasonOf(first.error)}.` : undefined,
+      };
+    }
     if (step.kind !== 'changed') {
       if ((step.kind === 'made') !== back) {
         const { note, region, followed } = await this.store.restore(step.note);
@@ -123,6 +161,7 @@ export class RegionHistory implements EditorHistory {
     if (this.done.length > LIMIT) this.done.shift();
   }
   private describe(step: Step) {
+    if (step.kind === 'repaired') return step.what(step.changes.length);
     const id = step.kind === 'changed' ? step.id : step.note.region.id;
     return `${step.what} “${this.store.getRegion(id)?.title ?? titleOf(step)}”`;
   }

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-vi.mock('obsidian', () => ({}));
+vi.mock('obsidian', async () => ({ parseYaml: (await import('yaml')).parse }));
 import { RegionStore } from '../src/store';
 import { RegionHistory } from '../src/history';
 import type { Geometry } from '../src/types';
