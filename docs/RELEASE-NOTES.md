@@ -1,3 +1,29 @@
+# 0.4.0
+
+Undo in the image editor. Tested on the desktop and in phone emulation, on Obsidian 1.16.2.
+
+- **Undo** and **Redo** buttons take back a drawing, move, new shape, redraw, new name, duplicate or delete, and make it again. The keys are Ctrl+Z, and Ctrl+Shift+Z or Ctrl+Y. On a Mac, use Cmd.
+- The line below the image says what was undone. When a phone on its side has no room for that line, a notice says it.
+- Undo of a delete brings back the region's note at the same path, with the same text. Links and embeds to it work again. This works even if the trash was emptied, or if Obsidian deletes files permanently. The note keeps its modified date. On Linux it gets a new created date. On Windows and macOS the created date is not tested.
+- If you renamed or moved the image, or a file the note links to, after the delete, undo changes those links to the new path. If the image is gone, the note comes back and a message says that its image is missing.
+- Undo of a new name renames the note, and links follow. Undo of a shape changes only the shape, so text you wrote in the note stays.
+- If the note was changed somewhere else, or another note has its place, undo changes nothing and says why.
+- In a name field, Ctrl+Z undoes typing. While you draw a polygon, it takes back the last point.
+- Each editor tab undoes its own changes, up to 100 for each image. The history ends when you close the tab.
+- Delete no longer asks first when the note goes to the trash. It still asks when Obsidian is set to delete files permanently.
+- Fixed: a move or a new shape removed comments and quotation marks from the note's properties. Now only the shape changes.
+- Fixed: text typed in a region's note in the last two seconds before a delete was missing from the trash.
+- Fixed: a large region could cover a small one, so you could not select the small one in the image. The smallest region is now always on top.
+- Fixed: a name that starts with a dot, such as ".5 mm", made a note that Obsidian does not show, and the region left the editor. The editor now offers "0.5 mm" and saves it only when you press Enter again. It does the same for characters and names that some systems do not allow. If you used such a name before, look for a file that starts with a dot in your region folder, and rename it outside Obsidian.
+- Fixed: when you renamed or moved an image that was open in the editor, the editor lost its regions. It now stays with the image.
+- Fixed: a region that changed while its image was missing did not come back with the image.
+- Fixed: a half-typed name was saved when another region changed. It now stays in its field until you press Enter, leave the field, or press Esc.
+- Fixed: if Obsidian could not move the note to the trash, the region left the editor but its note stayed. The region now stays too.
+- Fixed: **Open source note** showed when the image had no source note.
+- Fixed: a second finger on a button did not stop a change that the first finger had begun.
+
+Region notes keep their format.
+
 # 0.3.0
 
 Mark images with a finger: draw in any direction, pinch to zoom, pan, and use larger handles. Tested in phone emulation, on Obsidian 1.16.2.

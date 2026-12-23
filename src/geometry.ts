@@ -54,6 +54,20 @@ export function translateGeometry<G extends Geometry>(geometry: G, dx: number, d
   return { ...geometry, points: geometry.points.map((p) => ({ x: round(p.x + x), y: round(p.y + y) })) };
 }
 
+/** The part of the image a shape covers. */
+export function geometryArea(geometry: Geometry): number {
+  if (geometry.type === 'rect') return geometry.width * geometry.height;
+  return Math.abs(geometry.points.reduce((sum, a, index) => { const b = geometry.points[(index + 1) % geometry.points.length]; return sum + a.x * b.y - b.x * a.y; }, 0)) / 2;
+}
+
+/** Whether a shape is another one moved, and not reshaped. The tolerance covers a shape rounded in its note. */
+export function isTranslation(before: Geometry, after: Geometry): boolean {
+  const from = handlePoints(before), to = handlePoints(after);
+  if (before.type !== after.type || from.length !== to.length) return false;
+  const x = to[0].x - from[0].x, y = to[0].y - from[0].y;
+  return to.every((point, index) => Math.hypot(point.x - from[index].x - x, point.y - from[index].y - y) < 3e-4);
+}
+
 /** The points a shape can be dragged by: a rectangle's corners clockwise from top left, or a polygon's vertices. */
 export function handlePoints(geometry: Geometry): Point[] {
   if (geometry.type === 'polygon') return geometry.points;

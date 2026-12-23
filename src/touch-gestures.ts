@@ -93,6 +93,10 @@ export function listenForTouch({ root, surface, ignores }: TouchArea, handlers: 
     if (event.type === 'pointerdown') handTouch = 'touchstart'; else if (lifted) handTouch = 'touchend';
   };
   for (const type of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel'] as const) root.addEventListener(type, guard, { capture: true, signal: abort.signal });
+  // A second finger beside the surface, on a button or the list, ends the stroke as one on it does.
+  root.addEventListener('pointerdown', (event) => {
+    if (event.pointerType === 'touch' && pen === undefined && event.pointerId !== stroke && !surface.contains(event.target as Node)) cancel();
+  }, { capture: true, signal: abort.signal });
   for (const type of ['touchstart', 'touchend'] as const) {
     root.addEventListener(type, (event) => { if (handTouch !== type) return; handTouch = undefined; if (event.cancelable) event.preventDefault(); }, { capture: true, passive: false, signal: abort.signal });
   }

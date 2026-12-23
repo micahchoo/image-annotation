@@ -9,7 +9,7 @@ Mark part of an image. The part becomes a note you can write in and embed anywhe
 - Embed a region in any note with `![[Eyes]]`. The embed shows the crop and your text.
 - See where a region is used, through Obsidian's backlinks.
 - Duplicate a region to say something different about the same part of an image.
-- Rename, reshape, or delete a region. Links to it follow, as they do for any note.
+- Rename, reshape, or delete a region, and undo it. When you rename a region, links to it follow.
 
 Images can come from your vault, or from web images in a note.
 The original image stays unchanged.
@@ -49,7 +49,11 @@ Run **Image Annotation: Browse image regions** to find a region, or select the b
 - For more, right-click the region: Duplicate, Redraw shape, Open source note, or Delete region.
 
 Renaming the region note in the file explorer renames the region too.
-Deleting a region moves its note to the trash. Links to it stay, and show as unresolved.
+Deleting a region deletes its note, as Obsidian's trash setting says. Links to it stay, and show as unresolved.
+
+To take a change back, press Ctrl+Z (Cmd+Z on a Mac) or select **Undo** in the editor.
+Undo also brings back a deleted region, with everything you wrote in its note.
+Each editor tab undoes its own changes, until you close it.
 
 ## The region note
 

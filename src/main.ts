@@ -78,8 +78,10 @@ export default class ImageAnnotationPlugin extends Plugin implements CropHost {
    await this.store.load();this.regionsChanged();
    // Any note can change what a region row shows: its own text, or a new embed of it elsewhere.
    this.registerEvent(this.app.metadataCache.on('changed',file=>this.run(async()=>{if(await this.store.noteChanged(file))this.regionsChanged(file.path);else this.detailsChanged();})));
+   // An image that comes back, or a link that now leads elsewhere, changes no note, so nothing above tells.
+   this.registerEvent(this.app.metadataCache.on('resolve',file=>this.run(async()=>{if(await this.store.linksResolved(file))this.regionsChanged(file.path);})));
    this.registerEvent(this.app.vault.on('delete',file=>{if(this.store.noteRemoved(file.path))this.regionsChanged(file.path);}));
-   this.registerEvent(this.app.vault.on('rename',(file,oldPath)=>this.run(async()=>{if(file instanceof TFile&&await this.store.noteRenamed(file,oldPath))this.regionsChanged(file.path);})));
+   this.registerEvent(this.app.vault.on('rename',(file,oldPath)=>this.run(async()=>{if(!(file instanceof TFile))return;const used=this.store.fileRenamed(oldPath,file.path);if(await this.store.noteRenamed(file,oldPath)||used)this.regionsChanged(used?undefined:file.path);})));
   }));
   this.register(()=>window.clearTimeout(this.indexTimer));
  }
@@ -192,11 +194,15 @@ export default class ImageAnnotationPlugin extends Plugin implements CropHost {
  }
  /** The notes that embed or link a region note, itself excluded. */
  linkingNotes(notePath:string){return Object.entries(this.app.metadataCache.resolvedLinks).filter(([from,links])=>from!==notePath&&links[notePath]).map(([from])=>from).sort();}
- async deleteRegion(region:Region):Promise<boolean>{
-  const confirmed=await new Promise<boolean>(resolve=>this.track(new DeleteRegionModal(this,region,this.linkingNotes(region.notePath).length,resolve)));
-  if(!confirmed)return false;
-  await this.store.remove(region.id);this.regionsChanged(region.notePath);
-  return true;
+ /**
+  * True when a region may be deleted. A deleted note can be brought back by undo, and later from the
+  * trash, so only an owner whose files are deleted for good is asked.
+  */
+ async confirmDelete(region:Region):Promise<boolean>{
+  // Obsidian has no public way to read this setting. When it cannot be read, ask.
+  const trash=(this.app.vault as unknown as {getConfig?:(name:string)=>unknown}).getConfig?.('trashOption');
+  if(trash==='system'||trash==='local')return true;
+  return new Promise<boolean>(resolve=>this.track(new DeleteRegionModal(this,region,this.linkingNotes(region.notePath).length,trash==='none',resolve)));
  }
  /** Opens the editor on an image. Image Graph calls this. */
  async openImage(candidate:ImageCandidate){
@@ -242,10 +248,10 @@ function isOldIndex(text:string){
 
 class DeleteRegionModal extends Modal {
  private answered=false;
- constructor(private plugin:ImageAnnotationPlugin,private region:Region,private links:number,private resolve:(confirmed:boolean)=>void){super(plugin.app);}
+ constructor(private plugin:ImageAnnotationPlugin,private region:Region,private links:number,private forGood:boolean,private resolve:(confirmed:boolean)=>void){super(plugin.app);}
  onOpen(){
   this.setTitle(`Delete “${this.region.title}”?`);
-  this.contentEl.createEl('p',{text:'Its note goes to the trash, with everything you wrote in it.'});
+  this.contentEl.createEl('p',{text:`${this.forGood?'Obsidian is set to delete files permanently, so its note will not be in the trash.':'Its note is deleted, with everything you wrote in it.'} Undo can bring it back only while this tab is open.`});
   if(this.links)this.contentEl.createEl('p',{text:`${this.links===1?'1 note links':`${this.links} notes link`} to it. Those links stay, and show as unresolved.`});
   const buttons=this.contentEl.createDiv({cls:'modal-button-container'});
   new ButtonComponent(buttons).setButtonText('Cancel').onClick(()=>this.close());

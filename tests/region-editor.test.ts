@@ -4,6 +4,7 @@ import type { Geometry, Region, RegionEditorHandle, RegionEditorOptions } from '
 
 const menus: Array<{ titles: string[]; click(title: string): void }> = [];
 vi.mock('obsidian', () => ({
+  Platform: { isMacOS: false },
   setIcon: (el: HTMLElement, icon: string) => { el.dataset.icon = icon; },
   setTooltip: (el: HTMLElement, text: string) => { el.title = text; },
   Menu: class {
@@ -36,7 +37,7 @@ function mount(regions: Region[] = [], extra: Partial<RegionEditorOptions> = {})
     onCreate: vi.fn(async (geometry: Geometry, title: string) => region(`new-${++next}`, title, geometry)),
     onOpenNote: vi.fn(),
     onUpdate: vi.fn(async (r: Region, geometry: Geometry, title: string) => ({ ...r, geometry, title })),
-    onDelete: vi.fn(async () => true),
+    onDelete: vi.fn(async (r: Region) => `Deleted “${r.title}”.`),
     onDuplicate: vi.fn(async (r: Region) => region('copy', `${r.title} 1`, r.geometry)),
     onInsertElsewhere: vi.fn(),
     renderDetails: vi.fn((r: Region, el: HTMLElement) => { el.textContent = `details of ${r.title}`; }),
@@ -275,7 +276,7 @@ describe('deleting', () => {
   });
 
   it('keeps the region when the owner cancels', async () => {
-    mount([region('a', 'Eyes')], { selectedId: 'a', onDelete: vi.fn(async () => false) });
+    mount([region('a', 'Eyes')], { selectedId: 'a', onDelete: vi.fn(async () => undefined) });
     key(q('.region-editor'), 'Delete'); await flush();
     expect(items()).toHaveLength(1);
   });
@@ -385,6 +386,13 @@ describe('a finger on the image', () => {
     finger(svg, 'pointerdown', 300, 200, 2); finger(svg, 'pointerup', 300, 200, 2); finger(svg, 'pointerup', 200, 200, 1); await flush();
     expect(q('.region-editor__region').getAttribute('x')).toBe('0.2');
     expect(options.onUpdate).not.toHaveBeenCalled();
+  });
+
+  it('puts it back too when the second finger lands on a button', async () => {
+    const svg = mountTouch([region('a', 'Eyes')], { selectedId: 'a' });
+    finger(q('.region-editor__region'), 'pointerdown', 120, 120, 1); finger(svg, 'pointermove', 200, 200, 1);
+    finger(tool('select'), 'pointerdown', 20, 5, 2); finger(tool('select'), 'pointerup', 20, 5, 2); finger(svg, 'pointerup', 200, 200, 1); await flush();
+    expect(options.onUpdate).not.toHaveBeenCalled(); expect(q('.region-editor__region').getAttribute('x')).toBe('0.2');
   });
 
   it('places a polygon by taps and finishes on the first point within a finger’s reach', async () => {
@@ -582,5 +590,164 @@ describe('keys belong to the editor', () => {
     expect(namer()).toBeTruthy();
     const event = new MouseEvent('mousedown', { bubbles: true, cancelable: true }); svg.dispatchEvent(event);
     expect(event.defaultPrevented).toBe(true);
+  });
+});
+
+describe('undo and redo', () => {
+  /** A history that records what it was asked, and answers when it is let. */
+  const steps = (...labels: string[]) => {
+    const done = [...labels], undone: string[] = [], calls: string[] = [];
+    const go = (way: string, from: string[], to: string[]) => async () => { calls.push(way); await flush(); const step = from.pop(); if (!step) return undefined; to.push(step); return { message: `${way} ${step}` }; };
+    return { calls, history: { next: (way: 'undo' | 'redo') => (way === 'undo' ? done : undone).at(-1), undo: go('undo', done, undone), redo: go('redo', undone, done) } };
+  };
+  const press = (target: EventTarget, k: string, more: KeyboardEventInit = {}) => { const event = new KeyboardEvent('keydown', { key: k, ctrlKey: true, bubbles: true, cancelable: true, ...more }); target.dispatchEvent(event); return event; };
+  const button = (way: string) => q<HTMLButtonElement>(`[data-action="${way}"]`);
+  const status = () => q('.region-editor__status').textContent;
+  const settled = async () => { for (let i = 0; i < 8; i++) await flush(); };
+
+  it('says on its buttons what comes next, and on the status line what was done', async () => {
+    const { history } = steps('move of “Eyes”');
+    mount([region('a', 'Eyes')], { history });
+    expect(button('undo').getAttribute('aria-label')).toBe('Undo the move of “Eyes” (Ctrl+Z)');
+    expect(button('redo').getAttribute('aria-disabled')).toBe('true');
+    button('undo').click(); await settled();
+    expect(status()).toBe('undo move of “Eyes”');
+    expect(button('redo').getAttribute('aria-label')).toBe('Redo the move of “Eyes” (Ctrl+Shift+Z)');
+  });
+
+  it('takes Ctrl+Z, Cmd+Z, Ctrl+Shift+Z and Ctrl+Y, on a layout without Latin letters too', async () => {
+    const { history, calls } = steps('a', 'b', 'c');
+    mount([region('a', 'Eyes')], { history }); const root = q('.region-editor');
+    expect(press(root, 'z').defaultPrevented).toBe(true); await settled();
+    press(root, 'z', { ctrlKey: false, metaKey: true }); await settled();
+    press(root, 'Z', { shiftKey: true }); await settled();
+    press(root, 'y'); await settled();
+    press(root, 'य', { code: 'KeyZ' }); await settled();
+    expect(calls).toEqual(['undo', 'undo', 'redo', 'redo', 'undo']);
+  });
+
+  it('leaves Ctrl+Z to a text field', async () => {
+    const { history, calls } = steps('a');
+    const svg = mount([], { history });
+    pointer(svg, 'pointerdown', 10, 10); pointer(svg, 'pointermove', 40, 40); pointer(svg, 'pointerup', 40, 40);
+    expect(press(namer()!, 'z').defaultPrevented).toBe(false); await settled();
+    expect(calls).toEqual([]);
+  });
+
+  it('takes two quick presses one after the other', async () => {
+    const { history, calls } = steps('a', 'b');
+    mount([region('a', 'Eyes')], { history });
+    press(q('.region-editor'), 'z'); press(q('.region-editor'), 'z'); await settled();
+    expect(calls).toEqual(['undo', 'undo']); expect(status()).toBe('undo a');
+  });
+
+  it('waits for a save that is under way, so it undoes that save and not the one before', async () => {
+    const { history, calls } = steps('a');
+    let save = () => {}; const onUpdate = vi.fn((r: Region, geometry: Geometry, title: string) => new Promise<Region>((resolve) => { save = () => resolve({ ...r, geometry, title }); }));
+    const svg = mount([region('a', 'Eyes')], { history, onUpdate, selectedId: 'a' });
+    pointer(svg.querySelector('.region-editor__region')!, 'pointerdown', 30, 30); pointer(svg, 'pointermove', 50, 50); pointer(svg, 'pointerup', 50, 50);
+    press(q('.region-editor'), 'z'); await flush(); expect(calls).toEqual([]);
+    save(); await settled(); expect(calls).toEqual(['undo']);
+  });
+
+  it('does not undo an older change when the save it waited for failed', async () => {
+    const { history, calls } = steps('a');
+    let fail = () => {}; const onUpdate = vi.fn(() => new Promise<Region>((_, reject) => { fail = () => reject(new Error('disk full')); }));
+    const svg = mount([region('a', 'Eyes')], { history, onUpdate, selectedId: 'a' });
+    pointer(svg.querySelector('.region-editor__region')!, 'pointerdown', 30, 30); pointer(svg, 'pointermove', 50, 50); pointer(svg, 'pointerup', 50, 50);
+    press(q('.region-editor'), 'z'); fail(); await settled();
+    expect(calls).toEqual([]); expect(status()).toMatch(/disk full/);
+  });
+
+  it('takes back what is in progress before anything that was saved', async () => {
+    const { history, calls } = steps('a');
+    const svg = mount([region('a', 'Eyes')], { history, selectedId: 'a' });
+    pointer(svg.querySelector('.region-editor__region')!, 'pointerdown', 30, 30); pointer(svg, 'pointermove', 50, 50);
+    press(q('.region-editor'), 'z'); pointer(svg, 'pointerup', 50, 50); await settled();
+    expect(options.onUpdate).not.toHaveBeenCalled(); expect(calls).toEqual([]);
+    key(q('.region-editor'), 'p');
+    for (const [x, y] of [[60, 60], [80, 60], [70, 80]]) { pointer(svg, 'pointerdown', x, y); pointer(svg, 'pointerup', x, y); }
+    press(q('.region-editor'), 'z'); expect(q('.region-editor__draft').getAttribute('points')).toBe('0.6,0.6 0.8,0.6');
+    press(q('.region-editor'), 'y'); expect(q('.region-editor__draft').getAttribute('points')).toBe('0.6,0.6 0.8,0.6 0.7,0.8');
+    expect(calls).toEqual([]);
+  });
+
+  it('shows the reason when a step is refused, and in a notice when the status line is hidden', async () => {
+    const notify = vi.fn(), history = { next: () => 'move of “Eyes”', undo: async () => { throw new Error('Did not undo it.'); }, redo: async () => undefined };
+    mount([region('a', 'Eyes')], { history, notify });
+    button('undo').click(); await settled(); expect(status()).toBe('Did not undo it.'); expect(notify).not.toHaveBeenCalled();
+    q('.region-editor__footer').style.display = 'none';
+    button('undo').click(); await settled(); expect(notify).toHaveBeenCalledWith('Did not undo it.');
+  });
+
+  it('stops a held key where the drawing began, and lets a new press go on', async () => {
+    const { history, calls } = steps('a');
+    const svg = mount([region('a', 'Eyes')], { history }), root = q('.region-editor'); key(root, 'p');
+    for (const [x, y] of [[60, 60], [80, 60]]) { pointer(svg, 'pointerdown', x, y); pointer(svg, 'pointerup', x, y); }
+    for (let i = 0; i < 5; i++) press(root, 'z', { repeat: i > 0 }); await settled();
+    expect(calls).toEqual([]); press(root, 'y'); expect(q('.region-editor__draft').getAttribute('points')).toBe('0.6,0.6');
+    press(root, 'z'); press(root, 'z'); await settled(); expect(calls).toEqual(['undo']);
+  });
+});
+
+describe('names a note cannot have', () => {
+  const typed = (input: HTMLInputElement, value: string) => { input.value = value; key(input, 'Enter'); };
+
+  it('offers the nearest name before anything is written, for a drawing', async () => {
+    const svg = mount();
+    pointer(svg, 'pointerdown', 10, 20); pointer(svg, 'pointermove', 30, 50); pointer(svg, 'pointerup', 30, 50);
+    typed(namer()!, '.5 mm'); await flush();
+    expect(options.onCreate).not.toHaveBeenCalled(); expect(namer()!.value).toBe('.5 mm');
+    expect(q('.region-editor__namer-note').textContent).toBe('“.5 mm” does not work as a note name. Press Enter to save “0.5 mm”.');
+    key(namer()!, 'Enter'); await flush(); expect(options.onCreate).toHaveBeenCalledWith(expect.anything(), '0.5 mm');
+  });
+
+  it('does the same for a rename, and changes nothing when the field is left', async () => {
+    mount([region('a', 'Eyes')], { selectedId: 'a' }); const field = () => q<HTMLInputElement>('.region-editor__rename');
+    key(q('.region-editor'), 'F2'); typed(field(), 'a/b'); expect(field().value).toBe('a/b'); expect(options.onUpdate).not.toHaveBeenCalled();
+    field().value = '.x'; field().dispatchEvent(new Event('input')); field().dispatchEvent(new Event('blur')); await flush();
+    expect(options.onUpdate).not.toHaveBeenCalled(); expect(q('.region-editor__status').textContent).toMatch(/not changed.*“-x”/);
+  });
+
+  it('does not save an offered name when the field is left or the tab is closed', async () => {
+    mount([region('a', 'Eyes')], { selectedId: 'a' }); const field = () => q<HTMLInputElement>('.region-editor__rename');
+    key(q('.region-editor'), 'F2'); typed(field(), '.5 mm'); field().dispatchEvent(new Event('blur')); await flush();
+    key(q('.region-editor'), 'F2'); field().value = 'Hal'; handle!.destroy(); await flush();
+    expect(options.onUpdate).not.toHaveBeenCalled();
+  });
+
+  it('takes an offered name at the second Enter, and asks again when the text changed', async () => {
+    mount([region('a', 'Eyes')], { selectedId: 'a' }); const field = () => q<HTMLInputElement>('.region-editor__rename');
+    key(q('.region-editor'), 'F2'); typed(field(), '.5 mm'); field().value = '.6 mm'; field().dispatchEvent(new Event('input')); key(field(), 'Enter'); await flush();
+    expect(options.onUpdate).not.toHaveBeenCalled(); key(field(), 'Enter'); await flush();
+    expect(options.onUpdate).toHaveBeenCalledWith(expect.anything(), expect.anything(), '0.6 mm');
+  });
+
+  it('lets a region keep a name it has', async () => {
+    mount([region('a', 'a:b')], { selectedId: 'a' });
+    key(q('.region-editor'), 'F2'); key(q('.region-editor__rename'), 'Enter'); await flush();
+    expect(host.querySelector('.region-editor__rename')).toBeNull(); expect(options.onUpdate).not.toHaveBeenCalled();
+  });
+});
+
+describe('changes that come during a rename, and the order of overlapping regions', () => {
+  it('keeps a half-typed name in its field when another region changes', async () => {
+    const eyes = region('a', 'Eyes'), lips = region('b', 'Lips'); mount([eyes, lips], { selectedId: 'a' });
+    key(q('.region-editor'), 'F2'); const field = q<HTMLInputElement>('.region-editor__rename'); field.value = 'Hal';
+    handle!.setRegions([eyes, { ...lips, title: 'Mouth' }]); await flush();
+    expect(q('.region-editor__rename')).toBe(field); expect(options.onUpdate).not.toHaveBeenCalled();
+    key(field, 'Escape'); expect(items().map((i) => i.querySelector('.region-editor__item-title')!.textContent)).toEqual(['Eyes', 'Mouth']);
+  });
+
+  it('takes the select tool when the regions arrive after the editor, unless a tool was chosen', () => {
+    mount(); handle!.setRegions([region('a', 'Eyes')]); expect(tool('select').getAttribute('aria-pressed')).toBe('true'); handle!.destroy();
+    mount(); key(q('.region-editor'), 'p'); handle!.setRegions([region('a', 'Eyes')]); expect(tool('polygon').getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('draws the smallest on top, whatever the order of the list', () => {
+    const big = region('big', 'Big', { type: 'rect', x: 0.1, y: 0.1, width: 0.8, height: 0.8 });
+    mount([region('a', 'Eyes'), big]);
+    expect(Array.from(host.querySelectorAll<SVGElement>('.region-editor__region')).map((shape) => shape.dataset.regionId)).toEqual(['big', 'a']);
+    expect(items().map((i) => i.dataset.regionId)).toEqual(['a', 'big']);
   });
 });

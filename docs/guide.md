@@ -50,11 +50,38 @@ The editor opens in a tab with the region selected.
 
 - To change the shape, drag the region or one of its handles. The change saves when you release the pointer.
 - To rename the region, double-click its name in the list, or press F2. Press Enter to save.
+  If the name cannot be used for a note on every system, such as `.5 mm` or `left/right`, the editor offers the nearest one that can. Press Enter again to accept it.
 - To draw the shape again, right-click the region and select **Redraw shape**.
 
 To delete a region, select it and press Delete, or right-click it and select **Delete region**.
-A dialog tells you how many notes link to it. The region note goes to the trash, following Obsidian's trash setting.
-Links to it stay, and show as unresolved.
+The editor tells you how many notes link to it. The region note goes to the trash, following Obsidian's trash setting.
+Links to it stay, and show as unresolved. If Obsidian is set to delete files permanently, the plugin asks you first.
+
+## Undo and redo
+
+Press Ctrl+Z, or select **Undo**, to take back your last change in the editor: a drawing, move, new shape, redraw, new name, duplicate, or delete.
+Press Ctrl+Shift+Z or Ctrl+Y, or select **Redo**, to make it again. On a Mac, use Cmd in place of Ctrl.
+The line below the image says what was undone. The button's tooltip says what comes next.
+
+- Undo of a delete writes the region's note again at the same path, with the same text. Links and embeds to it work again. This also works if you emptied the trash. If the note went to the trash, a copy stays there.
+  If the image or a linked file was renamed or moved after the delete, the links in the note change to follow it. If the image is gone, the note comes back, but the region shows only when the image is in the vault again.
+- Undo of a drawing or a duplicate deletes the note it made. If you have written in the note since, undo refuses.
+- Undo of a new name renames the note back, and links follow as they do for any rename.
+- Undo of a move or a new shape changes only the `shape` property. Text you wrote in the note stays.
+
+Undo refuses, and changes nothing, when it is not safe:
+
+- Another note is now at the path or has the old name. Rename or move that note, then undo again.
+- The shape, name, or note was changed somewhere else, such as by hand, by sync, or in another tab. Undo then forgets that step, so you can undo the older ones.
+
+Ctrl+Z works on regions only while the editor has the focus. In a name field it undoes typing, and in a note it undoes the note's text.
+While you draw a polygon, Ctrl+Z takes back the last point.
+Text or embeds you add to other notes are not in this history. Undo them in those notes.
+
+If you hold Ctrl+Z while you draw a polygon, it stops when the points are gone. Press it again to undo saved changes.
+
+Each editor tab has its own history of up to 100 changes for each image. Two tabs on one image each undo their own changes.
+The history ends when you close the tab, restart Obsidian, or turn off or update the plugin.
 
 ## Editor keys
 
@@ -67,6 +94,8 @@ Links to it stay, and show as unresolved.
 | Esc | Discard the drawing, or keep the old name |
 | Delete | Delete the selected region |
 | F2 | Rename the selected region |
+| Ctrl+Z | Undo |
+| Ctrl+Shift+Z or Ctrl+Y | Redo |
 | + / − / 0 | Zoom in, zoom out, fit the image |
 
 Ctrl + scroll also zooms.
@@ -83,7 +112,7 @@ Ctrl + scroll also zooms.
 | Two fingers | Zoom and move the image, with any tool |
 | Press and hold a region | Open its menu |
 
-When a second finger lands, the change the first finger began is undone.
+When a second finger lands, the change the first finger began is dropped. It does not go into the undo history.
 Swipe outside the image to open Obsidian's sidebars.
 While you name a shape, a touch on the image does not discard it. Select **Discard** to do that.
 

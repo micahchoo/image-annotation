@@ -1,6 +1,7 @@
-import { Menu, setIcon, setTooltip } from 'obsidian';
+import { Menu, Platform, setIcon, setTooltip } from 'obsidian';
 import type { Geometry, Point, Region, RegionEditorHandle, RegionEditorOptions } from './types';
-import { cropBox, dragHandle, geometryContains, geometryIsUsable, geometryToSvgPoints, handlePoints, normalizePoint, normalizePolygon, normalizeRect, translateGeometry } from './geometry';
+import { cropBox, dragHandle, geometryArea, geometryContains, geometryIsUsable, geometryToSvgPoints, handlePoints, normalizePoint, normalizePolygon, normalizeRect, translateGeometry } from './geometry';
+import { noteName, tidyName } from './region-note';
 import { isTouch, listenForTouch } from './touch-gestures';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -18,6 +19,16 @@ const DOUBLE_TAP = 400;
 const MAX_ZOOM = 4;
 /** The viewport's height: it is a size container in styles.css, so the image fits whatever holds the editor. */
 const VIEWPORT_HEIGHT = '100cqh';
+
+type Way = 'undo' | 'redo';
+const UNDO_KEYS: Record<Way, string> = Platform.isMacOS ? { undo: '⌘Z', redo: '⇧⌘Z' } : { undo: 'Ctrl+Z', redo: 'Ctrl+Shift+Z' };
+/** The step a key asks for. By its place when the layout has no Latin letters. */
+const wayOf = (event: KeyboardEvent): Way | undefined => {
+  if (event.altKey || event.ctrlKey === event.metaKey) return undefined;
+  const letter = /^[a-z]$/i.test(event.key) ? event.key.toLowerCase() : event.code.replace(/^Key/, '').toLowerCase();
+  if (letter === 'z') return event.shiftKey ? 'redo' : 'undo';
+  return letter === 'y' && !event.shiftKey ? 'redo' : undefined;
+};
 
 type Mode = 'select' | 'rect' | 'polygon';
 const HINTS: Record<Mode, string> = {
@@ -73,6 +84,10 @@ export function mountRegionEditor(container: HTMLElement, options: RegionEditorO
     polygon: iconButton('pentagon', 'Draw polygon (P)', 'region-editor__tool'),
   };
   for (const [name, button] of Object.entries(toolButtons)) { button.dataset.tool = name; tools.append(button); }
+  const historyGroup = element('div', 'region-editor__group'); historyGroup.setAttribute('role', 'group'); historyGroup.setAttribute('aria-label', 'History');
+  const wayButtons = { undo: iconButton('undo-2', 'Undo', 'region-editor__history'), redo: iconButton('redo-2', 'Redo', 'region-editor__history') };
+  for (const [name, button] of Object.entries(wayButtons)) { button.dataset.action = name; historyGroup.append(button); }
+  historyGroup.hidden = !options.history;
   const spacer = element('div', 'region-editor__spacer');
   const sourceButton = iconButton('file-text', 'Open source note', 'region-editor__source');
   sourceButton.dataset.action = 'source'; sourceButton.hidden = !options.onOpenArticle;
@@ -82,7 +97,7 @@ export function mountRegionEditor(container: HTMLElement, options: RegionEditorO
   const zoomInButton = iconButton('zoom-in', 'Zoom in (+)', 'region-editor__zoom'); zoomInButton.dataset.action = 'zoom-in';
   const fitButton = iconButton('maximize', 'Fit image (0)', 'region-editor__zoom'); fitButton.dataset.action = 'fit';
   zoomGroup.append(zoomOutButton, zoomLevel, zoomInButton, fitButton);
-  toolbar.append(tools, spacer, sourceButton, zoomGroup);
+  toolbar.append(tools, historyGroup, spacer, sourceButton, zoomGroup);
 
   // The image, the shapes over it, and the handles over those.
   const body = element('div', 'region-editor__body');
@@ -119,7 +134,7 @@ export function mountRegionEditor(container: HTMLElement, options: RegionEditorO
   const status = element('div', 'region-editor__status');
   status.setAttribute('role', 'status'); status.setAttribute('aria-live', 'polite');
   const keys = element('div', 'region-editor__keys');
-  for (const [key, label] of [['V', 'select'], ['R', 'rectangle'], ['P', 'polygon'], ['Esc', 'cancel']]) {
+  for (const [key, label] of [['V', 'select'], ['R', 'rectangle'], ['P', 'polygon'], ['Esc', 'cancel'], ...(options.history ? [[UNDO_KEYS.undo, 'undo']] : [])]) {
     const kbd = element('kbd'); kbd.textContent = key; keys.append(kbd, ` ${label} `);
   }
   footer.append(status, keys);
@@ -128,6 +143,8 @@ export function mountRegionEditor(container: HTMLElement, options: RegionEditorO
   const regions = [...options.regions];
   let mode: Mode = regions.length ? 'select' : 'rect';
   let selectedId = options.selectedId;
+  /** Until the owner takes a tool or draws, the tool follows whether there are regions. */
+  let toolChosen = false;
   let drawingStart: Point | undefined;
   let drawingShape: SVGElement | undefined;
   let polygonPoints: Point[] = [];
@@ -148,7 +165,13 @@ export function mountRegionEditor(container: HTMLElement, options: RegionEditorO
   let dock: HTMLElement | undefined;
   let lastTap = 0;
   let saving = false;
-  /** Regions handed over while a drag or a save was under way; applied when it ends. */
+  /** Steps asked for while a save was under way, in order; taken when it ends. */
+  let asked: Way[] = [];
+  /** Polygon points taken back while the polygon is drawn, for redo. */
+  let takenPoints: Point[] = [];
+  /** The key that is held down began in a drawing, so its repeats stop there and do not reach saved changes. */
+  let heldInDrawing = false;
+  /** Regions handed over during a drag, a save or a rename; applied when it ends. A redraw would end the rename half typed. */
   let pending: Region[] | undefined;
   let zoom = 1;
   let destroyed = false;
@@ -171,6 +194,8 @@ export function mountRegionEditor(container: HTMLElement, options: RegionEditorO
     const bounds = svg.getBoundingClientRect();
     return Math.hypot((a.x - b.x) * bounds.width, (a.y - b.y) * bounds.height);
   };
+  /** From the bottom up: the smallest lies on top, so no region can be hidden under a larger one. */
+  const stacked = () => [...regions].sort((a, b) => geometryArea(b.geometry) - geometryArea(a.geometry));
   const regionById = (id: string | undefined) => regions.find((region) => region.id === id);
   const shapeFor = (id: string) => Array.from(svg.querySelectorAll<SVGElement>('.region-editor__region')).find((node) => node.dataset.regionId === id);
   const itemFor = (id: string) => Array.from(list.querySelectorAll<HTMLElement>('.region-editor__item')).find((node) => node.dataset.regionId === id);
@@ -198,7 +223,7 @@ export function mountRegionEditor(container: HTMLElement, options: RegionEditorO
     namer?.remove(); namer = undefined; root.classList.remove('is-naming');
   };
   const resetDrawing = () => {
-    drawingStart = undefined; polygonPoints = [];
+    drawingStart = undefined; polygonPoints = []; takenPoints = [];
     drawingShape?.remove(); drawingShape = undefined; closeNamer(); drawPolygon();
   };
   const setMode = (next: Mode) => {
@@ -216,6 +241,21 @@ export function mountRegionEditor(container: HTMLElement, options: RegionEditorO
   /** A removed field leaves the focus on the page, where keys are not ours. Never takes it from another place. */
   const keepFocus = () => { const active = root.ownerDocument.activeElement; if (!destroyed && (!active || active === root.ownerDocument.body)) root.focus({ preventScroll: true }); };
 
+  /**
+   * Asks before a typed name is changed to one that works; the same request again is the yes. The
+   * field keeps what was typed: text put there by code would break the field's own Ctrl+Z.
+   */
+  const nameAgreement = (input: HTMLInputElement, current?: string) => {
+    let offered: string | undefined;
+    on(input, 'input', () => { offered = undefined; });
+    return (how: string): { name: string; ask?: string } => {
+      const typed = tidyName(input.value), name = noteName(typed);
+      if (typed === name || typed === current) return { name: typed };
+      if (offered === name) return { name };
+      offered = name;
+      return { name, ask: `“${typed}” does not work as a note name. ${how} to save “${name}”.` };
+    };
+  };
   /** Asks for a name beside the finished shape. Enter saves it; Escape discards it. */
   const askForName = (geometry: Geometry) => {
     closeNamer(); closeDock();
@@ -224,12 +264,12 @@ export function mountRegionEditor(container: HTMLElement, options: RegionEditorO
     const input = element('input'); input.type = 'text'; input.autocomplete = 'off';
     input.placeholder = 'Name this region'; input.setAttribute('aria-label', 'Region name');
     input.value = redrawing?.title ?? '';
-    const note = element('div', 'region-editor__namer-note');
+    const note = element('div', 'region-editor__namer-note'), agree = nameAgreement(input, redrawing?.title);
     namer.append(input, note);
     if (touch) {
       // Beside the shape, the field would be under the on-screen keyboard. The top of the editor never is.
       input.enterKeyHint = 'done'; handleLayer.replaceChildren();
-      openDock(discardButton(), namer, dockButton('Save', () => void saveDrawing(geometry, input, note)));
+      openDock(discardButton(), namer, dockButton('Save', () => void saveDrawing(geometry, input, note, agree)));
       root.classList.add('is-naming');
       keepInView(geometry);
     } else {
@@ -238,14 +278,15 @@ export function mountRegionEditor(container: HTMLElement, options: RegionEditorO
       stage.append(namer);
     }
     on(input, 'keydown', ((event: KeyboardEvent) => {
-      if (event.key === 'Enter') { event.preventDefault(); void saveDrawing(geometry, input, note); }
+      if (event.key === 'Enter') { event.preventDefault(); void saveDrawing(geometry, input, note, agree); }
     }) as EventListener);
     input.focus({ preventScroll: true });
     setStatus(touch ? 'Name the region.' : 'Name the region, then press Enter.');
   };
-  const saveDrawing = async (geometry: Geometry, input: HTMLInputElement, note: HTMLElement) => {
+  const saveDrawing = async (geometry: Geometry, input: HTMLInputElement, note: HTMLElement, agree: ReturnType<typeof nameAgreement>) => {
     if (saving) return;
-    const title = input.value.trim();
+    const { name: title, ask } = agree(touch ? 'Select Save again' : 'Press Enter');
+    if (ask) { note.textContent = ask; note.classList.add('is-error'); input.focus(); return; }
     if (!title) { note.textContent = touch ? 'Type a name first.' : 'Type a name, then press Enter.'; note.classList.add('is-error'); input.focus(); return; }
     saving = true; input.disabled = true; setStatus('Saving region…');
     try {
@@ -259,7 +300,7 @@ export function mountRegionEditor(container: HTMLElement, options: RegionEditorO
       // The keyboard closes after this, and the list comes back: keep following until the next touch.
       if (corner) { keepInView(saved.geometry, corner); showFollowed(); }
       setStatus(target ? `Saved “${saved.title}”.` : `Saved “${saved.title}”. Its note is ${saved.notePath}.`);
-    } catch (error) { input.disabled = false; note.textContent = failure('save the region', error); note.classList.add('is-error'); }
+    } catch (error) { asked = []; input.disabled = false; note.textContent = failure('save the region', error); note.classList.add('is-error'); }
     finally { saving = false; settle(); }
   };
   const finishPolygon = () => {
@@ -276,8 +317,64 @@ export function mountRegionEditor(container: HTMLElement, options: RegionEditorO
     regions.splice(0, regions.length, ...next);
     if (!regionById(selectedId)) selectedId = undefined;
     renderAll();
+    // A tab that Obsidian restores at its start opens before the notes are read.
+    if (!toolChosen && regions.length && mode !== 'select' && !drawingStart && !namer && !polygonPoints.length) setMode('select');
   };
-  const settle = () => { if (pending && !drag && !saving) { const next = pending; pending = undefined; applyRegions(next); } };
+  const settle = () => {
+    if (pending && !drag && !saving && !endRename) { const next = pending; pending = undefined; applyRegions(next); }
+    showHistory();
+    const way = saving || destroyed ? undefined : asked.shift();
+    if (way) void step(way);
+  };
+
+  // Undo and redo ---------------------------------------------------------
+
+  const showHistory = () => {
+    if (destroyed) return;
+    for (const [way, button] of Object.entries(wayButtons) as Array<[Way, HTMLButtonElement]>) {
+      const verb = way === 'undo' ? 'Undo' : 'Redo', what = options.history?.next(way);
+      const label = what ? `${verb} the ${what} (${UNDO_KEYS[way]})` : `Nothing to ${way}`;
+      // Not `disabled`: that would drop the focus, and the reason, for a keyboard or a screen reader.
+      button.setAttribute('aria-disabled', String(!what)); button.setAttribute('aria-label', label); setTooltip(button, label);
+    }
+  };
+  /** Says something about a change to a region, in a notice where the status line has no room. */
+  const tell = (message: string) => { setStatus(message); if (getComputedStyle(footer).display === 'none') options.notify?.(message); };
+  /** What a drawing in progress does with a step. True when the step was for the drawing. */
+  const stepDrawing = (way: Way) => {
+    if (drag || drawingStart || namer) {
+      if (way === 'redo') return true;
+      if (!touches.cancel() && drag) cancelDrag();
+      if (!cancel()) setStatus('The change was not made.');
+      return true;
+    }
+    if (mode === 'polygon' && way === 'undo' && polygonPoints.length) { takenPoints.push(polygonPoints.pop()!); drawPolygon(); setStatus('Took back the last point.'); return true; }
+    if (mode === 'polygon' && way === 'redo' && takenPoints.length) { polygonPoints.push(takenPoints.pop()!); drawPolygon(); setStatus('Placed the point again.'); return true; }
+    if (redrawing) { if (way === 'undo') cancelDrawing(); return true; }
+    return false;
+  };
+  const step = async (way: Way, repeated = false) => {
+    const { history } = options;
+    if (!history || destroyed) return;
+    if (!repeated) heldInDrawing = false;
+    if (saving) { asked.push(way); return; }
+    if (endRename) { endRename(true); if (saving) { asked.push(way); return; } }
+    if (stepDrawing(way)) { heldInDrawing = true; return; }
+    if (repeated && heldInDrawing) return;
+    takenPoints = [];
+    saving = true;
+    try {
+      const taken = await history[way]();
+      if (destroyed) return;
+      if (options.currentRegions) { pending = undefined; applyRegions(options.currentRegions()); }
+      if (!taken) { setStatus(`Nothing to ${way}.`); return; }
+      const region = regionById(taken.region?.id);
+      select(region, 'none');
+      if (region) { itemFor(region.id)?.scrollIntoView?.({ block: 'nearest' }); keepInView(region.geometry); showFollowed(); }
+      tell(taken.message);
+    } catch (error) { asked = []; tell(error instanceof Error ? error.message : `Could not ${way}.`); }
+    finally { saving = false; keepFocus(); settle(); }
+  };
 
   // Selection and the list ------------------------------------------------
 
@@ -338,9 +435,11 @@ export function mountRegionEditor(container: HTMLElement, options: RegionEditorO
     details.append(notes, actions);
   };
   const renderAll = () => {
+    showHistory();
     for (const node of svg.querySelectorAll('.region-editor__region')) node.remove();
     list.replaceChildren();
-    for (const region of regions) { renderShape(region); renderItem(region); }
+    for (const region of stacked()) renderShape(region);
+    for (const region of regions) renderItem(region);
     count.textContent = regions.length ? String(regions.length) : '';
     empty.hidden = regions.length > 0;
     select(regionById(selectedId), 'none');
@@ -391,7 +490,7 @@ export function mountRegionEditor(container: HTMLElement, options: RegionEditorO
       if (destroyed) return;
       regions[regions.findIndex((candidate) => candidate.id === saved.id)] = saved;
       setStatus(`Saved “${saved.title}”.`);
-    } catch (error) { setStatus(failure(`save ${what}`, error)); }
+    } catch (error) { asked = []; setStatus(failure(`save ${what}`, error)); }
     finally { saving = false; if (!destroyed) { renderAll(); settle(); keepFocus(); } }
   };
   /** Renames in place, as the file explorer does: Enter or leaving the field saves, Escape restores. */
@@ -402,16 +501,23 @@ export function mountRegionEditor(container: HTMLElement, options: RegionEditorO
     const input = element('input', 'region-editor__rename');
     input.type = 'text'; input.value = region.title; input.setAttribute('aria-label', 'Region name');
     title.replaceWith(input); input.focus(); input.select();
+    const agree = nameAgreement(input, region.title);
     let done = false;
-    const finish = (keep: boolean) => {
+    const finish = (keep: boolean, agreed?: string) => {
       if (done) return; done = true; endRename = undefined;
-      const next = input.value.trim();
-      input.replaceWith(title);
-      if (keep && next && next !== region.title) { title.textContent = next; void update(region, region.geometry, next, 'the name'); }
-      title.focus();
+      const typed = tidyName(input.value), next = agreed ?? typed;
+      input.replaceWith(title); title.focus();
+      if (keep && next && next !== region.title) {
+        if (agreed === undefined && noteName(next) !== next) setStatus(`The name was not changed: “${typed}” does not work as a note name. You can use “${noteName(typed)}”.`);
+        else { title.textContent = next; void update(region, region.geometry, next, 'the name'); return; }
+      } else setStatus('');
+      settle();
     };
     on(input, 'keydown', ((event: KeyboardEvent) => {
-      if (event.key === 'Enter') { event.preventDefault(); finish(true); }
+      if (event.key !== 'Enter') return;
+      event.preventDefault();
+      const answer = agree('Press Enter');
+      if (answer.ask) setStatus(answer.ask); else finish(true, answer.name);
     }) as EventListener);
     on(input, 'blur', () => finish(true));
     endRename = finish;
@@ -424,7 +530,7 @@ export function mountRegionEditor(container: HTMLElement, options: RegionEditorO
       if (destroyed) return;
       if (!regionById(copy.id)) regions.push(copy);
       renderAll(); select(copy, 'scroll'); setStatus(`Made “${copy.title}”, with the same shape and nothing written yet.`);
-    } catch (error) { setStatus(failure('duplicate the region', error)); }
+    } catch (error) { asked = []; setStatus(failure('duplicate the region', error)); }
     finally { saving = false; settle(); }
   };
   const redraw = (region: Region) => {
@@ -435,11 +541,12 @@ export function mountRegionEditor(container: HTMLElement, options: RegionEditorO
     if (!options.onDelete || saving) return;
     saving = true;
     try {
-      if (!(await options.onDelete(region)) || destroyed) return;
+      const says = await options.onDelete(region);
+      if (!says || destroyed) return;
       regions.splice(regions.findIndex((candidate) => candidate.id === region.id), 1);
       if (selectedId === region.id) selectedId = undefined;
-      renderAll(); setStatus(`Deleted “${region.title}”.`); keepFocus();
-    } catch (error) { setStatus(failure('delete the region', error)); }
+      renderAll(); tell(says); keepFocus();
+    } catch (error) { asked = []; setStatus(failure('delete the region', error)); }
     finally { saving = false; settle(); }
   };
   const showMenu = (region: Region, event: MouseEvent) => {
@@ -543,8 +650,8 @@ export function mountRegionEditor(container: HTMLElement, options: RegionEditorO
     const [nearest] = handlePoints(geometry).map((grip, index) => ({ grip, index, distance: screenDistance(grip, point) })).sort((a, b) => a.distance - b.distance);
     return nearest.distance <= reach ? nearest : undefined;
   };
-  /** The region drawn on top at a point: the one the owner sees there. Later regions are drawn over earlier ones. */
-  const topmostAt = (point: Point) => [...regions].reverse().find((region) => geometryContains(region.geometry, point));
+  /** The region drawn on top at a point: the one the owner sees there. */
+  const topmostAt = (point: Point) => stacked().reverse().find((region) => geometryContains(region.geometry, point));
   /** What the finger that is down does. `undo` takes it back when a second finger lands. */
   let stroke: { move(event: PointerEvent): void; end(event: PointerEvent): void; undo(): void } | undefined;
   /** Moves the zoomed image under the finger. `tap` runs when the finger did not travel. */
@@ -588,6 +695,7 @@ export function mountRegionEditor(container: HTMLElement, options: RegionEditorO
     if (polygonPoints.length >= 3 && (reaches(polygonPoints[0]) || (again && reaches(polygonPoints[polygonPoints.length - 1])))) {
       return { move: () => undefined, end: finishPolygon, undo: () => undefined };
     }
+    takenPoints = [];
     const index = polygonPoints.push(point) - 1; drawPolygon();
     return {
       move: (now: PointerEvent) => { if (index >= polygonPoints.length) return; polygonPoints[index] = pointFromEvent(now); drawPolygon(); },
@@ -607,7 +715,7 @@ export function mountRegionEditor(container: HTMLElement, options: RegionEditorO
     const selected = regionById(selectedId), point = unboundedPoint(event), top = topmostAt(point);
     const tap = () => { if (top?.id !== selectedId) select(top, 'none'); };
     if (!selected || !options.onUpdate) return panStroke(event, tap);
-    const isOver = !!top && regions.indexOf(top) > regions.indexOf(selected);
+    const order = stacked(), isOver = !!top && order.indexOf(top) > order.indexOf(selected);
     let near = handleNear(selected.geometry, point);
     if (near && near.distance > HANDLE_EDGE && isOver) near = undefined;
     if (!near && top !== selected) return panStroke(event, tap);
@@ -666,8 +774,9 @@ export function mountRegionEditor(container: HTMLElement, options: RegionEditorO
     if (region) { touches.cancel(); select(region, 'none'); showMenu(region, event); }
   }) as EventListener, { capture: true });
 
-  listen(root, 'click', ((event: Event) => { if (saving) { event.preventDefault(); event.stopImmediatePropagation(); } }), { capture: true });
-  for (const [name, button] of Object.entries(toolButtons)) listen(button, 'click', () => { redrawing = undefined; setMode(name as Mode); });
+  listen(root, 'click', ((event: Event) => { if (saving && !historyGroup.contains(event.target as Node)) { event.preventDefault(); event.stopImmediatePropagation(); } }), { capture: true });
+  for (const [name, button] of Object.entries(toolButtons)) listen(button, 'click', () => { toolChosen = true; redrawing = undefined; setMode(name as Mode); });
+  for (const [way, button] of Object.entries(wayButtons)) listen(button, 'click', () => void step(way as Way));
   listen(sourceButton, 'click', () => options.onOpenArticle?.());
   listen(zoomOutButton, 'click', () => setZoom(zoom - 0.5));
   listen(zoomInButton, 'click', () => setZoom(zoom + 0.5));
@@ -682,7 +791,7 @@ export function mountRegionEditor(container: HTMLElement, options: RegionEditorO
     if (mode === 'polygon') {
       const first = polygonPoints[0], last = polygonPoints[polygonPoints.length - 1];
       if (polygonPoints.length >= 3 && (screenDistance(point, first) <= CLOSE_REACH || screenDistance(point, last) <= CLOSE_REACH)) { finishPolygon(); return; }
-      polygonPoints.push(point); drawPolygon();
+      takenPoints = []; polygonPoints.push(point); drawPolygon();
       setStatus(polygonPoints.length < 3 ? HINTS.polygon : 'To finish, click the first point, double-click, or press Enter.');
       return;
     }
@@ -712,6 +821,9 @@ export function mountRegionEditor(container: HTMLElement, options: RegionEditorO
    * next Delete removes text.
    */
   const pressKey = (event: KeyboardEvent): boolean => {
+    const way = options.history && wayOf(event);
+    // In a text field these keys undo typing, which the browser does.
+    if (way && !isTextField(event.target)) { if (!event.repeat || !saving) void step(way, event.repeat); return true; }
     if (event.ctrlKey || event.metaKey || event.altKey) return false;
     if (event.key === 'Escape') {
       if (saving) return true;
@@ -726,9 +838,9 @@ export function mountRegionEditor(container: HTMLElement, options: RegionEditorO
     }
     if (isTextField(event.target) || saving) return false;
     switch (event.key) {
-      case 'v': case 'V': redrawing = undefined; setMode('select'); return true;
-      case 'r': case 'R': setMode('rect'); return true;
-      case 'p': case 'P': setMode('polygon'); return true;
+      case 'v': case 'V': toolChosen = true; redrawing = undefined; setMode('select'); return true;
+      case 'r': case 'R': toolChosen = true; setMode('rect'); return true;
+      case 'p': case 'P': toolChosen = true; setMode('polygon'); return true;
       case 'Enter': if (mode === 'polygon' && polygonPoints.length) { finishPolygon(); return true; } return false;
       case 'Delete': case 'Backspace': if (selected && mode === 'select') void remove(selected); return true;
       case '+': case '=': setZoom(zoom + 0.5); return true;
@@ -746,10 +858,11 @@ export function mountRegionEditor(container: HTMLElement, options: RegionEditorO
   window.setTimeout(() => { if (!destroyed && !root.contains(document.activeElement)) root.focus({ preventScroll: true }); }, 0);
 
   return {
-    destroy() { if (destroyed) return; destroyed = true; cleanups.splice(0).forEach((cleanup) => cleanup()); root.remove(); },
+    destroy() { if (destroyed) return; endRename?.(false); destroyed = true; cleanups.splice(0).forEach((cleanup) => cleanup()); root.remove(); },
     cancel,
     pressKey,
-    setRegions(next: Region[]) { if (destroyed) return; if (drag || saving) pending = next; else applyRegions(next); },
+    setImage(url: string, path: string) { options.source.path = path; image.src = url; image.alt = path; },
+    setRegions(next: Region[]) { if (destroyed) return; if (drag || saving || endRename) pending = next; else applyRegions(next); },
     refresh() { if (!destroyed) select(regionById(selectedId), 'none'); },
     select(id: string) { const region = regionById(id); if (!region) return; select(region, 'scroll'); itemFor(id)?.querySelector<HTMLElement>('.region-editor__item-title')?.focus(); },
   };

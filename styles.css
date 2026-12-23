@@ -8,7 +8,7 @@
 .region-editor__group { display: flex; align-items: center; gap: 2px; padding: 2px; border-radius: var(--radius-m); background: var(--background-secondary); }
 .region-editor__tool.is-active, .region-editor__tool.is-active:hover { background: var(--interactive-accent); color: var(--text-on-accent); }
 .region-editor__zoom-level { min-width: 4.5ch; text-align: center; font-size: var(--font-ui-smaller); color: var(--text-muted); font-variant-numeric: tabular-nums; }
-.region-editor .clickable-icon:disabled { opacity: .4; cursor: default; }
+.region-editor .clickable-icon:disabled, .region-editor .clickable-icon[aria-disabled="true"] { opacity: .4; cursor: default; }
 
 /* The image and what is drawn over it. */
 .region-editor__body { display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: 12px; flex: 1; min-height: 0; }
@@ -71,7 +71,9 @@
 
 /* What to do next, and the keys that do it. */
 .region-editor__footer { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; min-height: 1.8em; font-size: var(--font-ui-small); color: var(--text-muted); }
-.region-editor__keys { flex-shrink: 0; color: var(--text-faint); }
+/* In a narrow tab the message comes first, and the keys give way. */
+.region-editor__status { flex: 1 0 auto; max-width: 100%; }
+.region-editor__keys { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-faint); }
 .region-editor__keys kbd { font-size: var(--font-ui-smaller); }
 
 
@@ -92,9 +94,14 @@
 /* Obsidian's navigation bar floats over the bottom of a phone view. When the keyboard is open the bar is under it. */
 .is-phone .workspace-leaf-content .image-annotation-view { padding-bottom: calc(var(--view-bottom-spacing, 0px) + var(--size-4-2)); overflow: hidden; }
 .is-mobile .region-editor__toolbar .clickable-icon { width: 40px; height: 40px; }
+/* All the tools in one row of a phone: they share its width, and the pinch shows the zoom. */
+.is-phone .region-editor__toolbar { gap: 4px; }
+.is-phone .region-editor__toolbar .region-editor__group { gap: 0; padding: 0; flex: 0 1 auto; min-width: 0; }
+.is-phone .region-editor__toolbar .clickable-icon { flex: 0 1 40px; min-width: 0; padding-inline: 0; }
+.is-phone .region-editor__zoom-level { min-width: 0; }
 .is-mobile .region-editor__item-title { min-height: 44px; }
 .is-mobile .region-editor__more { width: 44px; height: 44px; }
-.modal .region-editor [hidden] { display: none; }
+.region-editor [hidden] { display: none; }
 .region-editor .clickable-icon:focus-visible, .region-editor__region:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 2px; }
 .ia-error { color: var(--text-error, #b52b35); }
 

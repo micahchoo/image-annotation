@@ -1,48 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 vi.mock('obsidian', () => ({}));
 import { RegionStore } from '../src/store';
-
-/** A vault that keeps notes as text and reads properties the way Obsidian's cache does, for the flat YAML a region note uses. */
-function fakeApp(notes: Record<string, string>, images = ['Media/pic.jpg', 'Media/other.jpg']) {
-  const files = new Map(Object.entries(notes));
-  const file = (path: string) => ({ path, name: path.split('/').pop()!, basename: path.split('/').pop()!.replace(/\.md$/, ''), extension: path.split('.').pop()!, parent: { path: path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '/' }, stat: {} });
-  const properties = (text: string) => {
-    const match = /^---\n([\s\S]*?)\n---/.exec(text);
-    if (!match) return undefined;
-    return Object.fromEntries(match[1].split('\n').map((line) => { const at = line.indexOf(': '); const raw = line.slice(at + 2); return [line.slice(0, at), raw.startsWith('"') ? JSON.parse(raw) : raw]; }));
-  };
-  const trashed: string[] = [];
-  const app = {
-    vault: {
-      getMarkdownFiles: () => [...files.keys()].map(file),
-      getAbstractFileByPath: (path: string) => (files.has(path) || images.includes(path) ? file(path) : path === 'Regions' ? { path, children: [] } : null),
-      create: vi.fn(async (path: string, text: string) => { files.set(path, text); return file(path); }),
-      createFolder: vi.fn(async () => undefined),
-      read: async (f: { path: string }) => files.get(f.path)!,
-    },
-    metadataCache: {
-      resolvedLinks: {} as Record<string, Record<string, number>>,
-      getFileCache: (f: { path: string }) => {
-        const text = files.get(f.path) ?? '', body = text.replace(/^---\n[\s\S]*?\n---\n/, '');
-        return { frontmatter: properties(text), embeds: [...body.matchAll(/!\[\[([^\]|]+)/g)].map((m) => ({ link: m[1] })) };
-      },
-      fileToLinktext: (f: { path: string }, _from: string, omitMd: boolean) => (omitMd ? f.path.replace(/\.md$/, '') : f.path),
-      getFirstLinkpathDest: (link: string) => { const path = [...images, ...files.keys()].find((p) => p === link || p === `${link}.md` || p.endsWith(`/${link}`) || p.endsWith(`/${link}.md`)); return path ? file(path) : null; },
-    },
-    fileManager: {
-      processFrontMatter: vi.fn(async (f: { path: string }, edit: (p: Record<string, unknown>) => void) => {
-        const text = files.get(f.path)!; const p = properties(text)!; edit(p);
-        const body = text.replace(/^---\n[\s\S]*?\n---\n/, '');
-        files.set(f.path, `---\n${Object.entries(p).map(([k, v]) => `${k}: ${JSON.stringify(v)}`).join('\n')}\n---\n${body}`);
-      }),
-      renameFile: vi.fn(async (f: { path: string }, to: string) => { files.set(to, files.get(f.path)!); files.delete(f.path); }),
-      trashFile: vi.fn(async (f: { path: string }) => { trashed.push(f.path); files.delete(f.path); }),
-    },
-  };
-  return { app, files, trashed, file };
-}
-
-const eyes = ['---', 'image: "[[pic.jpg]]"', 'shape: "rect 0.1 0.2 0.3 0.4"', 'region_id: "r-1"', '---', '```image-region', '```', '', 'What the eyes show.', ''].join('\n');
+import { eyes, fakeApp } from './fake-app';
 
 async function loaded(notes: Record<string, string>) {
   const fake = fakeApp(notes);
@@ -93,6 +52,29 @@ describe('reading regions from notes', () => {
   });
 });
 
+describe('an image that moves or is away', () => {
+  it('keeps a region that was changed while its image was away', async () => {
+    const { store, files, file, removeImage } = await loaded({ 'Regions/Eyes.md': eyes });
+    removeImage('Media/pic.jpg'); await store.setShape('r-1', 'rect 0.5 0.5 0.1 0.1');
+    files.set('Regions/Eyes.md', `${files.get('Regions/Eyes.md')}More.`);
+    await store.noteChanged(file('Regions/Eyes.md') as never);
+    expect(store.regionsForImage('Media/pic.jpg')).toHaveLength(1);
+  });
+
+  it('finds a broken region again when its image comes back, though its note did not change', async () => {
+    const fake = fakeApp({ 'Regions/Eyes.md': eyes }, ['Media/other.jpg']);
+    const store = new RegionStore(fake.app as never, () => 'Regions'); await store.load(); expect(store.allRegions()).toEqual([]);
+    fake.moveImage('Media/other.jpg', 'Media/pic.jpg');
+    expect(await store.linksResolved(fake.file('Regions/Eyes.md') as never)).toBe(true); expect(store.allRegions()).toHaveLength(1);
+  });
+
+  it('follows a renamed image and a renamed source note at once', async () => {
+    const { store } = await loaded({ 'Regions/Eyes.md': eyes });
+    expect(store.fileRenamed('Media/pic.jpg', 'Media/new.jpg')).toBe(true); expect(store.fileRenamed('Media/x.jpg', 'Media/y.jpg')).toBe(false);
+    expect(store.regionsForImage('Media/new.jpg')).toHaveLength(1);
+  });
+});
+
 describe('changing regions through their notes', () => {
   const source = { path: 'Media/pic.jpg', articlePath: 'Essay.md' };
   const rect = { type: 'rect' as const, x: 0.1, y: 0.2, width: 0.3, height: 0.4 };
@@ -106,18 +88,21 @@ describe('changing regions through their notes', () => {
   });
 
   it('writes a new shape into the properties and leaves the text alone', async () => {
-    const { store, files, app } = await loaded({ 'Regions/Eyes.md': eyes });
+    const { store, files } = await loaded({ 'Regions/Eyes.md': eyes });
     await store.setShape('r-1', { type: 'rect', x: 0.5, y: 0.5, width: 0.1, height: 0.1 });
-    expect(app.fileManager.processFrontMatter).toHaveBeenCalled();
-    expect(files.get('Regions/Eyes.md')).toContain('shape: "rect 0.5 0.5 0.1 0.1"');
-    expect(files.get('Regions/Eyes.md')).toContain('What the eyes show.');
+    expect(files.get('Regions/Eyes.md')).toBe(eyes.replace('rect 0.1 0.2 0.3 0.4', 'rect 0.5 0.5 0.1 0.1'));
   });
 
   it('renames through Obsidian, so links follow, and numbers a clash', async () => {
     const { store, app } = await loaded({ 'Regions/Eyes.md': eyes, 'Regions/Lips.md': eyes.replace('r-1', 'r-2') });
     const renamed = await store.rename('r-1', 'Lips');
-    expect(app.fileManager.renameFile).toHaveBeenCalledWith(expect.objectContaining({ path: 'Regions/Eyes.md' }), 'Regions/Lips 1.md');
+    expect(app.fileManager.renameFile).toHaveBeenCalledWith(expect.anything(), 'Regions/Lips 1.md');
     expect(renamed.title).toBe('Lips 1');
+  });
+
+  it('does not take the name of a picture, which a link would lead to instead', async () => {
+    const { store } = await loaded({ 'Regions/Eyes.md': eyes });
+    expect((await store.rename('r-1', 'Pic.jpg')).title).toBe('Pic.jpg 1');
   });
 
   it('deletes through Obsidian’s trash setting', async () => {

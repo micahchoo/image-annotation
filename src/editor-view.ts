@@ -1,9 +1,10 @@
-import { FuzzySuggestModal, ItemView, Scope, TFile, type App, type ViewStateResult, type WorkspaceLeaf } from 'obsidian';
-import type { ImageRef, Region, RegionEditorHandle } from './types';
+import { FuzzySuggestModal, ItemView, Notice, Scope, TFile, type App, type ViewStateResult, type WorkspaceLeaf } from 'obsidian';
+import type { HistoryStep, ImageRef, Region, RegionEditorHandle } from './types';
 import type ImageAnnotationPlugin from './main';
 import { mountRegionEditor } from './region-editor';
 import { excerpt } from './region-note';
 import { ROOT } from './store';
+import { RegionHistory } from './history';
 
 export const EDITOR_VIEW = 'image-annotation-editor';
 /** What a tab remembers across a restart: the image, where it came from, and the selected region. */
@@ -33,11 +34,17 @@ export class ImageEditorView extends ItemView {
   /** The image as its regions record it. Its source note is settled once, then reused. */
   private image?: ImageRef;
   private sourceSettled = false;
+  /**
+   * What this tab changed, by image: undo never reaches an image that is not on screen, or another
+   * tab's work. It ends with the tab, as a note's own undo does. A deleted note is then still in the trash.
+   */
+  private histories = new Map<string, RegionHistory>();
   /** The leaf beside this one where region notes open, reused while it stays open. */
   private noteLeaf?: WorkspaceLeaf;
 
   constructor(leaf: WorkspaceLeaf, private plugin: ImageAnnotationPlugin) {
     super(leaf);
+    this.registerEvent(this.app.vault.on('rename', (file, oldPath) => this.follow(oldPath, file.path)));
     // Obsidian reads keys at the window, before any element. Only the view's scope comes earlier.
     this.scope = new Scope(this.app.scope);
     this.scope.register(null, null, (event) => {
@@ -76,6 +83,21 @@ export class ImageEditorView extends ItemView {
   /** Redraws only the selected row: its note's text or its backlinks changed, not the regions. */
   refreshDetails() { this.handle?.refresh(); }
 
+  /** Keeps the tab on its image, and on its source note, when Obsidian renames or moves one. */
+  private follow(oldPath: string, path: string) {
+    const history = this.histories.get(oldPath);
+    if (history) { this.histories.delete(oldPath); this.histories.set(path, history); }
+    if (!this.state) return;
+    if (this.state.path === oldPath) {
+      this.state = { ...this.state, path }; if (this.image) this.image = { ...this.image, path };
+      this.handle?.setImage(this.plugin.resourceUrl(path), path);
+    } else if (this.state.articlePath === oldPath) {
+      this.state = { ...this.state, articlePath: path }; if (this.image) this.image = { ...this.image, articlePath: path };
+    } else return;
+    (this.leaf as { updateHeader?(): void }).updateHeader?.();
+    void this.app.workspace.requestSaveLayout();
+  }
+
   async onClose() { this.handle?.destroy(); this.handle = undefined; }
 
   private async mount() {
@@ -83,6 +105,10 @@ export class ImageEditorView extends ItemView {
     const state = this.state;
     if (!state) return;
     const { store } = this.plugin;
+    const history = this.histories.get(state.path) ?? new RegionHistory(store, (path) => this.plugin.linkingNotes(path).length);
+    this.histories.set(state.path, history);
+    /** Redraws every place that shows a region after a step, whether its note is there or not. */
+    const stepped = async (step: Promise<HistoryStep | undefined>) => { try { return await step; } finally { this.plugin.regionsChanged(); } };
     const url = this.plugin.resourceUrl(state.path);
     if (!url) { this.contentEl.createEl('p', { cls: 'ia-error', text: `The image “${state.path}” is not in this vault.` }); return; }
     this.image = { path: state.path, ...(state.articlePath ? { articlePath: state.articlePath } : {}), ...(state.originalUrl ? { originalUrl: state.originalUrl } : {}) };
@@ -91,16 +117,17 @@ export class ImageEditorView extends ItemView {
     this.contentEl.addClass('image-annotation-view');
     this.handle = mountRegionEditor(this.contentEl, {
       source: { ...this.image, ...size }, imageUrl: url, regions: store.regionsForImage(state.path), selectedId: state.selectedId,
-      onCreate: async (geometry, title) => { const region = await store.create(await this.settledImage(), geometry, title); this.plugin.regionsChanged(region.notePath); return region; },
+      onCreate: async (geometry, title) => { const region = await history.create(await this.settledImage(), geometry, title); this.plugin.regionsChanged(region.notePath); return region; },
       onOpenNote: (region) => this.plugin.run(() => this.openBeside(region)),
-      onUpdate: async (region, geometry, title) => {
-        let updated = region;
-        if (title !== region.title) updated = await store.rename(region.id, title);
-        if (JSON.stringify(geometry) !== JSON.stringify(region.geometry)) updated = await store.setShape(region.id, geometry);
-        this.plugin.regionsChanged(updated.notePath); return updated;
+      onUpdate: async (region, geometry, title) => { const updated = await history.update(region, geometry, title); this.plugin.regionsChanged(updated.notePath); return updated; },
+      onDelete: async (region) => {
+        if (!(await this.plugin.confirmDelete(region))) return undefined;
+        const says = await history.remove(region); this.plugin.regionsChanged(region.notePath); return says;
       },
-      onDelete: (region) => this.plugin.deleteRegion(region),
-      onDuplicate: async (region) => { const copy = await store.duplicate(region.id); this.plugin.regionsChanged(copy.notePath); return copy; },
+      history: { next: (way) => history.next(way), undo: () => stepped(history.undo()), redo: () => stepped(history.redo()) },
+      currentRegions: () => store.regionsForImage(this.state?.path ?? state.path),
+      notify: (message) => { new Notice(message); },
+      onDuplicate: async (region) => { const copy = await history.duplicate(region); this.plugin.regionsChanged(copy.notePath); return copy; },
       onInsert: (region) => this.plugin.run(() => this.plugin.insertRegion(region)),
       onInsertElsewhere: (region) => this.plugin.insertRegionElsewhere(region),
       insertTarget: () => this.plugin.insertTarget(),

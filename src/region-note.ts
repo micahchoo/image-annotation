@@ -79,13 +79,50 @@ export function newRegionNote(region: Pick<Region, 'id' | 'source' | 'geometry'>
 }
 
 /** Writes a new shape into a region note's properties, as `processFrontMatter` hands them over. */
-export function setShape(properties: Record<string, unknown>, geometry: Geometry): void {
-  properties[P.shape] = formatShape(geometry);
+export function setShape(properties: Record<string, unknown>, shape: string): void { properties[P.shape] = shape; }
+
+/** A shape property on one line: what stands before the value, its quote, the value, and what follows. */
+const SHAPE_LINE = new RegExp(`^(${P.shape}:[ \\t]+)(["']?)((?:rect|polygon) [-+0-9.,e \\t]*[0-9.])(\\2[ \\t]*(?:[ \\t]#.*)?)$`);
+/** Where that line is. Undefined when there is none, or the value goes on in the next line. */
+function findShape(text: string): { start: number; end: number; parts: RegExpExecArray } | undefined {
+  const properties = /^\uFEFF?---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(text);
+  if (!properties) return undefined;
+  let start = text.indexOf('\n') + 1;
+  const lines = properties[1].split('\n');
+  for (const [index, raw] of lines.entries()) {
+    const line = raw.replace(/\r$/, ''), parts = SHAPE_LINE.exec(line);
+    if (parts) return /^[ \t]+\S/.test(lines[index + 1] ?? '') ? undefined : { start, end: start + line.length, parts };
+    start += raw.length + 1;
+  }
+  return undefined;
+}
+/** The shape as a note's text holds it. Undefined when only a YAML parser can tell. */
+export const shapeOf = (text: string): string | undefined => findShape(text)?.parts[3];
+/** The note's text with another shape in it. No other character changes: comments, quotes and order stay. */
+export function swapShape(text: string, shape: string): string {
+  const found = findShape(text);
+  return found ? `${text.slice(0, found.start)}${found.parts[1]}${found.parts[2]}${shape}${found.parts[4]}${text.slice(found.end)}` : text;
+}
+
+/** A typed name as Obsidian writes it in a path: one form of each accent, and plain spaces. Nobody sees a difference. */
+// eslint-disable-next-line no-control-regex -- a pasted control character is not part of a name
+export const tidyName = (title: string): string => title.normalize('NFC').replace(/[\u00a0\u202f\x00-\x1f\x7f]/g, ' ').trim();
+
+/**
+ * The nearest name to `title` that works as a note's name on every system Obsidian runs on:
+ * - a character that a file system or a link cannot hold becomes "-";
+ * - a first dot goes, because Obsidian does not show such a file: ".5 mm" is "0.5 mm", ".name" is "-name";
+ * - a name Windows keeps for itself, such as NUL, gets a "-".
+ * When this differs from `tidyName`, the owner must agree to it before it is used.
+ */
+export function noteName(title: string): string {
+  return tidyName(title).replace(/[\\/:*?"<>|#^[\]]/g, '-').replace(/^\.(?=\d)/, '0.').replace(/^\.+/, '-')
+    .replace(/^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])(?=\.|$)/i, '$1-');
 }
 
 /** A note name for `title` that `taken` does not hold, numbered as Obsidian numbers "Untitled 1". */
 export function freeName(title: string, taken: (name: string) => boolean): string {
-  const base = title.replace(/[\\/:*?"<>|#^[\]]/g, '-').trim() || 'Untitled region';
+  const base = noteName(title) || 'Untitled region';
   if (!taken(base)) return base;
   for (let n = 1; ; n++) if (!taken(`${base} ${n}`)) return `${base} ${n}`;
 }

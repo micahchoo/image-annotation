@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { appendEmbed, embedInsertion, excerpt, formatShape, freeName, newRegionNote, parseShape, readRegion } from '../src/region-note';
+import { appendEmbed, embedInsertion, excerpt, formatShape, freeName, noteName, tidyName, newRegionNote, parseShape, readRegion } from '../src/region-note';
 
 describe('the shape property', () => {
   it('writes a rectangle and a polygon so a person can read them, and reads them back', () => {
@@ -84,6 +84,12 @@ describe('naming a region note', () => {
   it('replaces characters a note name cannot hold', () => {
     expect(freeName('Eyes: left/right?', () => false)).toBe('Eyes- left-right-');
     expect(freeName('   ', () => false)).toBe('Untitled region');
+  });
+
+  it('gives the nearest name that every system shows, holds and links to', () => {
+    for (const [typed, name] of [['.5 mm', '0.5 mm'], ['.name', '-name'], ['... and so', '- and so'], ['NUL', 'NUL-'], ['com1.old', 'com1-.old'], ['a/b', 'a-b'], ['  .x', '-x']]) expect(noteName(typed)).toBe(name);
+    for (const fine of ['0.5 mm', 'Dr.', 'v1.2', 'a & b', '50% $x$', 'Console', 'आँख']) expect(noteName(fine)).toBe(fine);
+    expect(tidyName('e\u0301t\u00a0é ')).toBe('ét é');
   });
 });
 
