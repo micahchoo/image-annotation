@@ -30,6 +30,16 @@ the embed goes at its end. You can also drag the region into a note, or type `![
 For an irregular outline, press P or select the polygon tool.
 Click points around the detail. To finish, click the first point, double-click, or press Enter.
 
+## Use a phone or tablet
+
+1. Press and hold an image in a note, then select **Annotate image**.
+2. Drag with one finger to draw. Use two fingers to zoom and to move the image.
+3. Type a name at the top of the editor and select **Save**, or select **Discard**.
+
+For a polygon, tap to place points, then tap the first point or select **Finish**.
+To change a region, tap it, then drag it or a handle. Press and hold it for its menu.
+A pen draws as a finger does.
+
 ## Change a region
 
 Run **Image Annotation: Browse image regions** to find a region, or select the button on its crop.

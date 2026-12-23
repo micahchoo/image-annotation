@@ -74,3 +74,14 @@ export function cropBox(geometry: Geometry, width = 1, height = 1): { x: number;
   const x = Math.min(...xs), y = Math.min(...ys);
   return { x: round(x * width), y: round(y * height), width: round((Math.max(...xs) - x) * width), height: round((Math.max(...ys) - y) * height) };
 }
+
+/** Whether a point is inside a shape, edges included for a rectangle. */
+export function geometryContains(geometry: Geometry, point: Point): boolean {
+  if (geometry.type === 'rect') return point.x >= geometry.x && point.x <= geometry.x + geometry.width && point.y >= geometry.y && point.y <= geometry.y + geometry.height;
+  let inside = false;
+  geometry.points.forEach((a, index) => {
+    const b = geometry.points[(index + 1) % geometry.points.length];
+    if ((a.y > point.y) !== (b.y > point.y) && point.x < ((b.x - a.x) * (point.y - a.y)) / (b.y - a.y) + a.x) inside = !inside;
+  });
+  return inside;
+}

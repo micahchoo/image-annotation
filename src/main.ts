@@ -1,4 +1,4 @@
-import { App, ButtonComponent, type Editor, FuzzySuggestModal, MarkdownRenderChild, MarkdownView, Menu, Modal, Notice, Plugin, TFile, type WorkspaceLeaf } from 'obsidian';
+import { App, ButtonComponent, type Editor, FuzzySuggestModal, MarkdownRenderChild, MarkdownView, Menu, Modal, Notice, Platform, Plugin, TFile, type WorkspaceLeaf } from 'obsidian';
 import type { ImageRef, Region } from './types';
 import { INDEX_PATH, ROOT, RegionStore } from './store';
 import { appendEmbed, CROP_LANGUAGE, embedInsertion } from './region-note';
@@ -24,8 +24,8 @@ class Picker<T> extends FuzzySuggestModal<T> {
 export default class ImageAnnotationPlugin extends Plugin implements CropHost {
  store!:RegionStore;
  settings:Settings={...DEFAULT_SETTINGS};
- /** The note the owner last wrote in: where Insert puts a region. */
- private lastNote?:WorkspaceLeaf;
+ /** The notes the owner was last in, latest first: Insert puts a region in the first that is not itself a region. */
+ private recentNotes:WorkspaceLeaf[]=[];
  private detailsTimer:number|undefined;
  /** Crop blocks on screen, by the region note they draw, so a changed note redraws its crops. */
  private crops=new Map<string,Set<()=>void>>();
@@ -39,7 +39,7 @@ export default class ImageAnnotationPlugin extends Plugin implements CropHost {
   const settingsTab=new SettingsTab(this.app,this);this.addSettingTab(settingsTab);
   keepFoldersFresh(this.app,settingsTab,ref=>this.registerEvent(ref));
   this.registerView(EDITOR_VIEW,leaf=>new ImageEditorView(leaf,this));
-  this.registerEvent(this.app.workspace.on('active-leaf-change',leaf=>{if(leaf?.view instanceof MarkdownView){this.lastNote=leaf;this.detailsChanged();}}));
+  this.registerEvent(this.app.workspace.on('active-leaf-change',leaf=>{if(leaf?.view instanceof MarkdownView){this.recentNotes=[leaf,...this.recentNotes.filter(other=>other!==leaf)].slice(0,20);this.detailsChanged();}}));
   this.addCommand({id:'annotate-image',name:'Annotate an image',callback:()=>this.chooseImage()});
   this.addCommand({id:'browse-regions',name:'Browse image regions',callback:()=>this.chooseRegion()});
   this.addCommand({id:'insert-region',name:'Insert image region',editorCallback:(editor,view)=>{
@@ -88,7 +88,11 @@ export default class ImageAnnotationPlugin extends Plugin implements CropHost {
   const previous=this.imageMenus.get(menu);
   if(!previous||candidate.articlePath)this.imageMenus.set(menu,candidate);
   if(previous)return;
-  menu.addItem(item=>item.setTitle('Annotate image').setIcon('scan').onClick(()=>this.run(()=>this.openImage(this.imageMenus.get(menu)!))));
+  menu.addItem(item=>{
+   item.setTitle('Annotate image').setIcon('scan').onClick(()=>this.run(()=>this.openImage(this.imageMenus.get(menu)!)));
+   // A phone shows the menu as a sheet, with later sections below the edge of the screen.
+   if(Platform.isPhone)item.setSection('image');
+  });
  }
  run(action:()=>Promise<unknown>){void action().catch(e=>new Notice(`Image Annotation: ${message(e)}`,8000));}
  private editors(){return this.app.workspace.getLeavesOfType(EDITOR_VIEW).map(leaf=>leaf.view).filter((view):view is ImageEditorView=>view instanceof ImageEditorView);}
@@ -140,22 +144,39 @@ export default class ImageAnnotationPlugin extends Plugin implements CropHost {
   await leaf.setViewState({type:EDITOR_VIEW,state:{...state},active:true});
   await this.app.workspace.revealLeaf(leaf);
  }
+ /**
+  * The open note Insert writes into. A region's own note is passed over: writing about a region
+  * makes its note the latest one, and an insert there would put the region inside itself.
+  */
+ private insertView():MarkdownView|undefined{
+  const open=new Set(this.app.workspace.getLeavesOfType('markdown'));
+  return this.recentNotes.filter(leaf=>open.has(leaf)).map(leaf=>leaf.view).find((view):view is MarkdownView=>view instanceof MarkdownView&&!!view.file&&!this.store.regionAt(view.file.path));
+ }
  /** The name of the note Insert would write into, while that note is still open. */
- insertTarget(){const view=this.lastNote?.view;return view instanceof MarkdownView&&view.file?view.file.basename:undefined;}
- /** Puts a region's embed at the cursor of the note the owner last wrote in. */
+ insertTarget(){return this.insertView()?.file?.basename;}
+ /**
+  * Puts a region's embed at the cursor of the note the owner was last in. A note in reading view
+  * has no cursor, and Obsidian does not save what its hidden editor is given, so there the embed
+  * goes at the end of the file. Says so only once the file holds it.
+  */
  async insertRegion(region:Region){
-  const view=this.lastNote?.view;
-  if(!(view instanceof MarkdownView)||!view.file)throw new Error('Open the note you want to insert into, then try again.');
-  this.placeEmbed(view.editor,this.embedText(region,view.file.path));
-  new Notice(`Inserted “${region.title}” into ${view.file.basename}.`);
+  const view=this.insertView();
+  if(!view?.file)throw new Error('Open the note you want to insert into, then try again.');
+  const file=view.file,embed=this.embedText(region,file.path);
+  if(view.getMode()==='preview'){await this.addAtEnd(region,file);return;}
+  const count=(text:string)=>text.split(embed).length,before=count(view.editor.getValue());
+  this.placeEmbed(view.editor,embed);await view.save();
+  if(count(await this.app.vault.read(file))<=before)throw new Error(`“${region.title}” is not in ${file.basename} yet, because Obsidian did not save the note.`);
+  new Notice(`Inserted “${region.title}” into ${file.basename}.`);
  }
  /** Asks for a note, most recently edited first, and adds the region's embed at its end. */
  insertRegionElsewhere(region:Region){
   const notes=this.app.vault.getMarkdownFiles().filter(file=>file.path!==region.notePath).sort((a,b)=>b.stat.mtime-a.stat.mtime);
-  new Picker(this.app,notes,file=>file.path.replace(/\.md$/,''),file=>this.run(async()=>{
-   await this.app.vault.process(file,text=>appendEmbed(text,this.embedText(region,file.path)));
-   new Notice(`Added “${region.title}” to the end of ${file.basename}.`);
-  }),`Add “${region.title}” to the end of…`).open();
+  new Picker(this.app,notes,file=>file.path.replace(/\.md$/,''),file=>this.run(()=>this.addAtEnd(region,file)),`Add “${region.title}” to the end of…`).open();
+ }
+ private async addAtEnd(region:Region,file:TFile){
+  await this.app.vault.process(file,text=>appendEmbed(text,this.embedText(region,file.path)));
+  new Notice(`Added “${region.title}” to the end of ${file.basename}.`);
  }
  /** Writes an embed on its own line at the cursor, and leaves the cursor after it. */
  private placeEmbed(editor:Editor,embed:string){

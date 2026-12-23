@@ -1,3 +1,21 @@
+# 0.3.0
+
+Mark images with a finger: draw in any direction, pinch to zoom, pan, and use larger handles. Tested in phone emulation, on Obsidian 1.16.2.
+
+- A drag on the image draws in any direction. Before, a sideways or diagonal drag opened an Obsidian sidebar. Swipes outside the image still open the sidebars.
+- Two fingers zoom, from 100% to 400%, and move the image. If the second finger lands while you draw or move something, that change is undone and no shape is left. With the select tool, one finger moves a zoomed image.
+- The visible handles grow from 12 to 16 pixels, and a finger can take one from up to 22 pixels outside the shape. Inside a small shape the reach is shorter, so its middle still moves it. The handle moves by the distance the finger moves, so the finger does not have to cover the corner.
+- To name a shape, use the field at the top of the editor, above the on-screen keyboard, with **Save** and **Discard**. A polygon has **Finish** and **Discard**, and closes when you tap its first point.
+- A pen draws as a finger does. While the pen is down, a hand on the editor does nothing, and that includes its buttons.
+- On a phone, **Annotate image** is near the top of the image's menu, and the editor stays above the navigation bar.
+- Fixed: after you wrote in a region's note, **Insert in <note>** put the region inside its own note. It now uses the last note you were in that is not a region note.
+- Fixed: **Insert in <note>** said "Inserted" when the note was in reading view, but the file did not change. There, the region now goes at the end of the note. The message appears only after the file holds the region.
+- Fixed: F2 in the editor opened Obsidian's rename for the last open note. It now renames the selected region.
+- Fixed: Esc moved the focus into a note, where the next Delete removed text. Esc now stays in the editor. After you save or discard a shape, the tool keys work at once.
+- Fixed: Obsidian's edit button covered the button that opens a crop in the editor. That button is now at the top left of the crop, and on phones it is always visible.
+
+Apart from these fixes, the mouse, trackpad and keyboard work as before. Region notes do not change.
+
 # 0.2.0
 
 A region is now a note. This release changes how annotations are stored, and **does not convert 0.1 data**.

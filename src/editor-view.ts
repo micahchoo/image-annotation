@@ -1,4 +1,4 @@
-import { FuzzySuggestModal, ItemView, TFile, type App, type ViewStateResult, type WorkspaceLeaf } from 'obsidian';
+import { FuzzySuggestModal, ItemView, Scope, TFile, type App, type ViewStateResult, type WorkspaceLeaf } from 'obsidian';
 import type { ImageRef, Region, RegionEditorHandle } from './types';
 import type ImageAnnotationPlugin from './main';
 import { mountRegionEditor } from './region-editor';
@@ -36,7 +36,16 @@ export class ImageEditorView extends ItemView {
   /** The leaf beside this one where region notes open, reused while it stays open. */
   private noteLeaf?: WorkspaceLeaf;
 
-  constructor(leaf: WorkspaceLeaf, private plugin: ImageAnnotationPlugin) { super(leaf); }
+  constructor(leaf: WorkspaceLeaf, private plugin: ImageAnnotationPlugin) {
+    super(leaf);
+    // Obsidian reads keys at the window, before any element. Only the view's scope comes earlier.
+    this.scope = new Scope(this.app.scope);
+    this.scope.register(null, null, (event) => {
+      const target = event.target as Node | null;
+      const isOurs = !target || target.nodeName === 'BODY' || this.containerEl.contains(target);
+      return isOurs && this.handle?.pressKey(event) ? false : undefined;
+    });
+  }
 
   getViewType() { return EDITOR_VIEW; }
   getIcon() { return 'scan'; }

@@ -56,6 +56,7 @@ const items = () => Array.from(host.querySelectorAll<HTMLElement>('.region-edito
 
 beforeEach(() => {
   (globalThis as unknown as { createEl: (tag: string) => HTMLElement }).createEl = (tag) => document.createElement(tag);
+  HTMLElement.prototype.setCssStyles = function (styles) { Object.assign(this.style, styles); };
   host = document.createElement('div'); document.body.append(host); menus.length = 0;
 });
 afterEach(() => { handle?.destroy(); host.remove(); });
@@ -310,5 +311,276 @@ describe('zoom', () => {
     expect(q('.region-editor__zoom-level').textContent).toBe('100%');
     q<HTMLButtonElement>('[data-action="zoom-in"]').click();
     expect(q('.region-editor__zoom-level').textContent).toBe('150%');
+  });
+});
+
+describe('a finger on the image', () => {
+  const finger = (target: EventTarget, type: string, x: number, y: number, id = 1, pointerType = 'touch') =>
+    target.dispatchEvent(new PointerEvent(type, { clientX: x, clientY: y, button: 0, buttons: type === 'pointerup' ? 0 : 1, bubbles: true, cancelable: true, pointerId: id, pointerType }));
+  const stroke = (target: EventTarget, ...points: Array<[number, number]>) => {
+    finger(target, 'pointerdown', ...points[0]);
+    for (const point of points.slice(1)) finger(target, 'pointermove', ...point);
+    finger(target, 'pointerup', ...points.at(-1)!);
+  };
+  const tap = (target: EventTarget, x: number, y: number) => stroke(target, [x, y]);
+  const draft = () => host.querySelector('.region-editor__draft');
+  const zoomLevel = () => q('.region-editor__zoom-level').textContent;
+  const button = (text: string) => Array.from(host.querySelectorAll<HTMLButtonElement>('button')).find((b) => b.textContent === text || b.getAttribute('aria-label') === text)!;
+  /** An image 400 px square on screen, so 4 px is one hundredth. */
+  const mountTouch = (regions: Region[] = [], extra: Partial<RegionEditorOptions> = {}) => {
+    const svg = mount(regions, extra);
+    svg.getBoundingClientRect = () => ({ left: 0, top: 0, width: 400, height: 400, right: 400, bottom: 400, x: 0, y: 0, toJSON() {} });
+    return svg;
+  };
+
+  it('marks the image, and only the image, as a place where Obsidian must not start a sidebar swipe', () => {
+    mountTouch();
+    expect(q('.region-editor__stage').style.touchAction).toBe('none');
+    expect(q('.region-editor__viewport').style.touchAction).toBe('');
+    expect(q('.region-editor').style.touchAction).toBe('');
+  });
+
+  it('draws a rectangle, and names it with buttons, because a phone has no Esc key', async () => {
+    const svg = mountTouch();
+    stroke(svg, [200, 200], [120, 80]);
+    expect(namer()).toBeTruthy();
+    namer()!.value = 'Eyes'; button('Save').click(); await flush();
+    expect(options.onCreate).toHaveBeenCalledWith({ type: 'rect', x: 0.3, y: 0.2, width: 0.2, height: 0.3 }, 'Eyes');
+    stroke(svg, [10, 10], [10, 10]);
+    tool('rect').click(); stroke(svg, [200, 200], [120, 80]); button('Discard').click();
+    expect(namer()).toBeNull(); expect(draft()).toBeNull();
+    expect(options.onCreate).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not take the tremble of a tap for a rectangle', () => {
+    const svg = mountTouch();
+    stroke(svg, [200, 200], [204, 203]);
+    expect(namer()).toBeNull(); expect(draft()).toBeNull();
+  });
+
+  it('zooms with a second finger and leaves no shape from the first', () => {
+    const svg = mountTouch();
+    finger(svg, 'pointerdown', 150, 200, 1); finger(svg, 'pointermove', 180, 220, 1);
+    expect(draft()).toBeTruthy();
+    finger(svg, 'pointerdown', 280, 220, 2);
+    expect(draft()).toBeNull();
+    finger(svg, 'pointermove', 380, 220, 2);
+    expect(zoomLevel()).toBe('200%');
+    finger(svg, 'pointerup', 380, 220, 2);
+    finger(svg, 'pointermove', 100, 100, 1); finger(svg, 'pointerup', 100, 100, 1);
+    expect(draft()).toBeNull(); expect(namer()).toBeNull(); expect(zoomLevel()).toBe('200%');
+  });
+
+  it('keeps zoom between 100% and 400%', () => {
+    const svg = mountTouch();
+    finger(svg, 'pointerdown', 190, 200, 1); finger(svg, 'pointerdown', 210, 200, 2);
+    finger(svg, 'pointermove', 400, 200, 2); expect(zoomLevel()).toBe('400%');
+    finger(svg, 'pointermove', 195, 200, 2); expect(zoomLevel()).toBe('100%');
+  });
+
+  it('puts a changed shape back when a second finger lands during the change', async () => {
+    const eyes = region('a', 'Eyes'); const svg = mountTouch([eyes], { selectedId: 'a' });
+    finger(q('.region-editor__region'), 'pointerdown', 120, 120, 1); finger(svg, 'pointermove', 200, 200, 1);
+    expect(q('.region-editor__region').getAttribute('x')).toBe('0.4');
+    finger(svg, 'pointerdown', 300, 200, 2); finger(svg, 'pointerup', 300, 200, 2); finger(svg, 'pointerup', 200, 200, 1); await flush();
+    expect(q('.region-editor__region').getAttribute('x')).toBe('0.2');
+    expect(options.onUpdate).not.toHaveBeenCalled();
+  });
+
+  it('places a polygon by taps and finishes on the first point within a finger’s reach', async () => {
+    const svg = mountTouch(); tool('polygon').click();
+    tap(svg, 40, 40); tap(svg, 200, 40); tap(svg, 120, 160); tap(svg, 56, 52);
+    namer()!.value = 'Lips'; key(namer()!, 'Enter'); await flush();
+    expect(options.onCreate).toHaveBeenCalledWith({ type: 'polygon', points: [{ x: 0.1, y: 0.1 }, { x: 0.5, y: 0.1 }, { x: 0.3, y: 0.4 }] }, 'Lips');
+  });
+
+  it('offers Finish and Discard while a polygon is drawn', () => {
+    const svg = mountTouch(); tool('polygon').click();
+    tap(svg, 40, 40); tap(svg, 200, 40);
+    expect(button('Finish').disabled).toBe(true);
+    tap(svg, 120, 160); expect(button('Finish').disabled).toBe(false);
+    button('Finish').click(); expect(namer()).toBeTruthy();
+    button('Discard').click(); expect(draft()).toBeNull(); expect(button('Finish')).toBeUndefined();
+  });
+
+  it('takes back the polygon point of a finger that turned out to be the first of two', () => {
+    const svg = mountTouch(); tool('polygon').click();
+    tap(svg, 40, 40); tap(svg, 200, 40);
+    finger(svg, 'pointerdown', 120, 160, 1); finger(svg, 'pointerdown', 200, 160, 2); finger(svg, 'pointerup', 200, 160, 2); finger(svg, 'pointerup', 120, 160, 1);
+    expect(draft()!.getAttribute('points')).toBe('0.1,0.1 0.5,0.1');
+  });
+
+  it('takes a handle from 20 px away and moves it by the finger’s travel, not to the finger', async () => {
+    const eyes = region('a', 'Eyes'); const svg = mountTouch([eyes], { selectedId: 'a' });
+    stroke(svg, [176, 172], [216, 212]); await flush();
+    expect(options.onUpdate).toHaveBeenCalledWith(eyes, { type: 'rect', x: 0.2, y: 0.2, width: 0.3, height: 0.3 }, 'Eyes');
+  });
+
+  it('can still move a region smaller than a fingertip', async () => {
+    const dot = region('a', 'Dot', { type: 'rect', x: 0.5, y: 0.5, width: 0.05, height: 0.05 });
+    const svg = mountTouch([dot], { selectedId: 'a' });
+    finger(q('.region-editor__region'), 'pointerdown', 210, 210); finger(svg, 'pointermove', 250, 210); finger(svg, 'pointerup', 250, 210); await flush();
+    expect(options.onUpdate).toHaveBeenCalledWith(dot, { type: 'rect', x: 0.6, y: 0.5, width: 0.05, height: 0.05 }, 'Dot');
+  });
+
+  it('selects a region with a tap, and does not move one that was not selected', async () => {
+    mountTouch([region('a', 'Eyes')]);
+    stroke(q('.region-editor__region'), [120, 120], [180, 180]); await flush();
+    expect(options.onUpdate).not.toHaveBeenCalled();
+    expect(items()[0].classList.contains('is-selected')).toBe(false);
+    tap(q('.region-editor__region'), 120, 120);
+    expect(items()[0].classList.contains('is-selected')).toBe(true);
+  });
+
+  it('keeps the drawing and its half-typed name when the image is touched', () => {
+    const svg = mountTouch(); stroke(svg, [200, 200], [120, 80]);
+    namer()!.value = 'Ey'; tap(svg, 300, 300);
+    expect(namer()!.value).toBe('Ey'); expect(draft()).toBeTruthy();
+  });
+
+  it('follows a pen and ignores the hand that rests beside it', () => {
+    const svg = mountTouch();
+    finger(svg, 'pointerdown', 350, 350, 1);
+    finger(svg, 'pointerdown', 40, 40, 9, 'pen'); finger(svg, 'pointermove', 80, 80, 9, 'pen');
+    finger(svg, 'pointerdown', 380, 300, 2); finger(svg, 'pointermove', 300, 300, 1);
+    finger(svg, 'pointermove', 120, 120, 9, 'pen'); finger(svg, 'pointerup', 120, 120, 9, 'pen');
+    expect(zoomLevel()).toBe('100%'); expect(namer()).toBeTruthy();
+    expect(draft()!.getAttribute('width')).toBe('0.2');
+  });
+
+  it('keeps the points of a polygon on the screen when the regions change outside the editor', () => {
+    const svg = mountTouch([region('a', 'Eyes')]); tool('polygon').click();
+    tap(svg, 40, 40); tap(svg, 200, 40);
+    handle!.setRegions([region('a', 'Renamed')]);
+    expect(host.querySelectorAll('.region-editor__vertex')).toHaveLength(2);
+  });
+
+  it('tells the browser a stroke is used, or it takes the next tap to stop a fling', () => {
+    const svg = mountTouch();
+    for (const type of ['touchmove', 'touchend']) {
+      const event = new Event(type, { bubbles: true, cancelable: true }); svg.dispatchEvent(event);
+      expect(event.defaultPrevented).toBe(true);
+    }
+    // Obsidian opens the long-press menu on iOS only from a touchstart nobody took.
+    const start = new Event('touchstart', { bubbles: true, cancelable: true }); svg.dispatchEvent(start);
+    expect(start.defaultPrevented).toBe(false);
+  });
+
+  it('drops the change when a long press opens the region’s menu', async () => {
+    const svg = mountTouch([region('a', 'Eyes')], { selectedId: 'a' });
+    const shape = q('.region-editor__region');
+    finger(shape, 'pointerdown', 120, 120);
+    shape.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 120, clientY: 120 }));
+    expect(menus.at(-1)!.titles).toContain('Delete region');
+    finger(svg, 'pointermove', 250, 250); finger(svg, 'pointerup', 250, 250); await flush();
+    expect(options.onUpdate).not.toHaveBeenCalled();
+  });
+
+  it('leaves the mouse its small reach', async () => {
+    const eyes = region('a', 'Eyes'); const svg = mountTouch([eyes], { selectedId: 'a' });
+    pointer(svg, 'pointerdown', 176, 172); pointer(svg, 'pointermove', 216, 212); pointer(svg, 'pointerup', 216, 212); await flush();
+    expect(options.onUpdate).not.toHaveBeenCalled();
+    expect(items()[0].classList.contains('is-selected')).toBe(false);
+  });
+
+  describe('regions that overlap', () => {
+    const big = region('big', 'Big', { type: 'rect', x: 0.1, y: 0.1, width: 0.8, height: 0.8 });
+    const small = region('small', 'Small', { type: 'rect', x: 0.4, y: 0.4, width: 0.2, height: 0.2 });
+    const chosen = () => q('.region-editor__item.is-selected .region-editor__item-title')?.textContent;
+
+    it('selects the small region inside the selected large one, and then moves the small one', async () => {
+      const svg = mountTouch([big, small], { selectedId: 'big' });
+      tap(svg, 200, 200); expect(chosen()).toBe('Small');
+      stroke(svg, [200, 200], [220, 220]); await flush();
+      expect(options.onUpdate).toHaveBeenCalledTimes(1);
+      expect(options.onUpdate).toHaveBeenCalledWith(small, expect.objectContaining({ x: 0.45, y: 0.45 }), 'Small');
+    });
+
+    it('does not move the large one when the finger is on the small one', async () => {
+      const svg = mountTouch([big, small], { selectedId: 'big' });
+      stroke(svg, [200, 200], [240, 240]); await flush();
+      expect(options.onUpdate).not.toHaveBeenCalled();
+    });
+
+    it('gives the drawn handle to the selected region, and its unseen reach to a region drawn over it', async () => {
+      const over = region('over', 'Over', { type: 'rect', x: 0.8, y: 0.8, width: 0.2, height: 0.2 });
+      const svg = mountTouch([big, over], { selectedId: 'big' });
+      stroke(svg, [374, 374], [394, 394]); await flush();
+      expect(options.onUpdate).not.toHaveBeenCalled();
+      stroke(svg, [365, 365], [385, 385]); await flush();
+      expect(options.onUpdate).toHaveBeenCalledWith(big, expect.objectContaining({ width: 0.85, height: 0.85 }), 'Big');
+    });
+
+    it('keeps the full reach of a small region’s handle over the large one it lies on', async () => {
+      const svg = mountTouch([big, small], { selectedId: 'small' });
+      stroke(svg, [254, 254], [274, 274]); await flush();
+      expect(options.onUpdate).toHaveBeenCalledWith(small, expect.objectContaining({ x: 0.4, y: 0.4, width: 0.25, height: 0.25 }), 'Small');
+    });
+  });
+
+  it('gives a hand no control to press while a pen draws, not even one it already touched', () => {
+    const svg = mountTouch(); const zoomIn = q('[data-action="zoom-in"]');
+    const touchEvent = (type: string) => { const event = new Event(type, { bubbles: true, cancelable: true }); zoomIn.dispatchEvent(event); return event.defaultPrevented; };
+    finger(zoomIn, 'pointerdown', 5, 5, 1); expect(touchEvent('touchstart')).toBe(false);
+    finger(svg, 'pointerdown', 80, 80, 9, 'pen'); finger(svg, 'pointermove', 160, 160, 9, 'pen');
+    finger(zoomIn, 'pointerup', 5, 5, 1); expect(touchEvent('touchend')).toBe(true);
+    finger(zoomIn, 'pointerdown', 5, 5, 2); expect(touchEvent('touchstart')).toBe(true);
+    finger(zoomIn, 'pointerup', 5, 5, 2); touchEvent('touchend');
+    finger(svg, 'pointerup', 160, 160, 9, 'pen'); expect(namer()).toBeTruthy();
+    finger(zoomIn, 'pointerdown', 5, 5, 3); expect(touchEvent('touchstart')).toBe(false);
+  });
+
+  it('keeps the new region in view when the keyboard closes, until the next touch', async () => {
+    let resize = () => {}; const Real = globalThis.ResizeObserver;
+    globalThis.ResizeObserver = class { constructor(run: () => void) { resize = run; } observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
+    try {
+      const svg = mountTouch(); const viewport = q('.region-editor__viewport'), stage = q('.region-editor__stage');
+      let height = 200; Object.defineProperty(viewport, 'clientHeight', { get: () => height }); Object.defineProperty(viewport, 'clientWidth', { value: 400 });
+      for (const side of ['clientWidth', 'clientHeight']) Object.defineProperty(stage, side, { value: 1200 });
+      viewport.scrollTo = ((to: ScrollToOptions) => { viewport.scrollLeft = to.left!; viewport.scrollTop = to.top!; }) as typeof viewport.scrollTo;
+      for (let i = 0; i < 4; i++) q<HTMLButtonElement>('[data-action="zoom-in"]').click();
+      viewport.scrollLeft = 300; viewport.scrollTop = 300;
+      stroke(svg, [120, 120], [160, 160]); namer()!.value = 'Low';
+      height = 60; resize(); key(namer()!, 'Enter'); await flush();
+      height = 200; resize(); expect([viewport.scrollLeft, viewport.scrollTop]).toEqual([300, 302]);
+      finger(svg, 'pointerdown', 390, 10); finger(svg, 'pointerup', 390, 10);
+      viewport.scrollTop = 0; resize(); expect(viewport.scrollTop).toBe(0);
+    } finally { globalThis.ResizeObserver = Real; }
+  });
+});
+
+describe('keys belong to the editor', () => {
+  const press = (target: EventTarget, k: string) => { const event = new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }); target.dispatchEvent(event); return event.defaultPrevented; };
+
+  it('takes F2 with no region selected, and while a name is typed, so Obsidian does not rename a note', () => {
+    const svg = mount([region('a', 'Eyes')]);
+    expect(press(q('.region-editor'), 'F2')).toBe(true); expect(q('.region-editor__status').textContent).toMatch(/select a region/i);
+    tool('rect').click(); pointer(svg, 'pointerdown', 10, 20); pointer(svg, 'pointermove', 30, 50); pointer(svg, 'pointerup', 30, 50);
+    expect(press(namer()!, 'F2')).toBe(true); expect(namer()).toBeTruthy();
+  });
+
+  it('takes Escape with nothing to discard, and keeps the focus', () => {
+    mount([region('a', 'Eyes')], { selectedId: 'a' });
+    expect(press(q('.region-editor'), 'Escape')).toBe(true);
+    expect(host.contains(document.activeElement) || document.activeElement === q('.region-editor')).toBe(true);
+  });
+
+  it('has the focus after a save, so the next tool key works', async () => {
+    const svg = mount(); pointer(svg, 'pointerdown', 10, 20); pointer(svg, 'pointermove', 30, 50); pointer(svg, 'pointerup', 30, 50);
+    namer()!.value = 'Eyes'; key(namer()!, 'Enter'); await flush();
+    expect(document.activeElement).toBe(q('.region-editor'));
+  });
+
+  it('leaves keys with a modifier to Obsidian', () => {
+    mount([region('a', 'Eyes')], { selectedId: 'a' });
+    expect(handle!.pressKey(new KeyboardEvent('keydown', { key: 'p', ctrlKey: true }))).toBe(false);
+  });
+
+  it('keeps the focus in the name field when the click that finishes a polygon ends', () => {
+    const svg = mount(); tool('polygon').click();
+    for (const [x, y] of [[10, 10], [50, 10], [30, 40], [11, 11]]) pointer(svg, 'pointerdown', x, y);
+    expect(namer()).toBeTruthy();
+    const event = new MouseEvent('mousedown', { bubbles: true, cancelable: true }); svg.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
   });
 });

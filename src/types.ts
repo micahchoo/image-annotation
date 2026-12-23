@@ -29,7 +29,7 @@ export interface RegionEditorOptions {
  onInsert?(region: Region): void;
  /** Asks for a note, and adds the region at its end. */
  onInsertElsewhere?(region: Region): void;
- /** The name of the note an insert would go into, or undefined when no note is open. */
+ /** The name of the note an insert would go into, or undefined when no note is open. Never a region's own note. */
  insertTarget?(): string | undefined;
  /** What a region dragged from the list drops into a note as. */
  dragText?(region: Region): string;
@@ -43,6 +43,8 @@ export interface RegionEditorHandle {
  setRegions(regions: Region[]): void;
  /** Discards a drawing in progress. False when there was nothing to discard. */
  cancel(): boolean;
+ /** Does what a key means in the editor. True when it is the editor's key, so nothing else may act on it. */
+ pressKey(event: KeyboardEvent): boolean;
  /** Redraws the selected region's details, after its note changed. */
  refresh(): void;
 }

@@ -16,7 +16,7 @@ A plain link, `[[Eyes]]`, shows the crop when you hover over it.
 
 There are five ways to add the embed:
 
-- In the editor, select the region, then select **Insert in <note>**. The embed goes on a new line at the cursor of the note you last wrote in.
+- In the editor, select the region, then select **Insert in <note>**. The embed goes on a new line at the cursor of the note you were last in. Region notes do not count. If that note is in reading view, the embed goes at its end.
 - Select **Insert in…**, or right-click the region and select **Insert in note…**, then choose any note. The embed goes at the end of that note.
 - Drag the region's name from the editor's list into a note.
 - Run **Image Annotation: Insert image region** in a note and choose the region.
@@ -64,12 +64,28 @@ Links to it stay, and show as unresolved.
 | R | Draw a rectangle |
 | P | Draw a polygon |
 | Enter | Finish a polygon |
-| Esc | Discard the drawing |
+| Esc | Discard the drawing, or keep the old name |
 | Delete | Delete the selected region |
 | F2 | Rename the selected region |
 | + / − / 0 | Zoom in, zoom out, fit the image |
 
 Ctrl + scroll also zooms.
+
+## Fingers and pens
+
+| Gesture | Action |
+| --- | --- |
+| Drag with a drawing tool | Draw a rectangle, or adjust the polygon point you just placed |
+| Tap with the polygon tool | Place a point; tap the first point to finish |
+| Tap with the select tool | Select a region |
+| Drag the selected region or a handle | Move or reshape it. If another region is drawn over that place, tap it first to select it |
+| Drag elsewhere with the select tool | Move a zoomed image |
+| Two fingers | Zoom and move the image, with any tool |
+| Press and hold a region | Open its menu |
+
+When a second finger lands, the change the first finger began is undone.
+Swipe outside the image to open Obsidian's sidebars.
+While you name a shape, a touch on the image does not discard it. Select **Discard** to do that.
 
 ## Clean up snapshots
 

@@ -26,6 +26,26 @@
 .region-editor__handles { position: absolute; inset: 0; pointer-events: none; }
 .region-editor__handle { position: absolute; width: 12px; height: 12px; margin: -6px 0 0 -6px; border: 2px solid var(--interactive-accent); border-radius: 3px; background: var(--background-primary); pointer-events: auto; cursor: grab; touch-action: none; }
 .region-editor__handle:active { cursor: grabbing; }
+
+/* A finger: a larger handle, and a target of 44 px around it that nobody sees. */
+.region-editor.is-touch .region-editor__handle { width: 16px; height: 16px; margin: -8px 0 0 -8px; border-radius: 50%; }
+.region-editor.is-touch .region-editor__handle::before { content: ''; position: absolute; inset: -16px; }
+.region-editor.is-touch .region-editor__image, .region-editor.is-touch .region-editor__overlay { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.region-editor__vertex { position: absolute; width: 10px; height: 10px; margin: -5px 0 0 -5px; border-radius: 50%; background: var(--interactive-accent); }
+.region-editor__vertex:first-child { width: 20px; height: 20px; margin: -10px 0 0 -10px; border: 3px solid var(--interactive-accent); background: var(--background-primary); }
+
+/* The bar that takes the toolbar's place while a finger draws a polygon or names a shape. */
+/* It lies over the toolbar, which keeps its place, so the image does not move under the pointer. */
+.region-editor { position: relative; }
+.region-editor__dock { position: absolute; z-index: 3; inset: 0 0 auto; height: 32px; display: flex; align-items: center; gap: 8px; }
+.is-mobile .region-editor__dock { height: 44px; }
+.region-editor.is-docked .region-editor__toolbar { visibility: hidden; }
+.region-editor__dock-label { flex: 1; color: var(--text-muted); font-size: var(--font-ui-small); }
+.region-editor__dock .region-editor__discard, .region-editor__dock .region-editor__confirm { flex-shrink: 0; min-width: 44px; height: 100%; }
+.region-editor__dock .region-editor__namer { position: relative; flex: 1; height: 100%; width: auto; min-width: 0; margin: 0; padding: 0; border: none; background: none; box-shadow: none; }
+.region-editor__dock .region-editor__namer input { height: 100%; }
+.region-editor__dock .region-editor__namer-note { position: absolute; inset: 100% auto auto 0; max-width: 100%; padding: 4px 12px; border-radius: var(--radius-m); background: var(--background-primary); }
+.region-editor__dock .region-editor__namer-note:empty { display: none; }
 .region-editor__namer { position: absolute; z-index: 2; width: 240px; margin-top: 8px; padding: 8px; line-height: var(--line-height-tight); border: 1px solid var(--background-modifier-border); border-radius: var(--radius-m); background: var(--background-primary); box-shadow: var(--shadow-s); }
 .region-editor__namer input { width: 100%; }
 .region-editor__namer-note { margin-top: 4px; font-size: var(--font-ui-smaller); color: var(--text-faint); }
@@ -62,6 +82,18 @@
  .region-editor__keys { display: none; }
  .region-editor__more { opacity: 1; }
 }
+/* While a phone names a shape, the keyboard takes half the screen. The image gets the rest. */
+.is-phone .region-editor.is-naming .region-editor__sidebar, .is-phone .region-editor.is-naming .region-editor__footer { display: none; }
+.is-phone .region-editor.is-naming .region-editor__body { grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
+.is-mobile .region-editor__keys { display: none; }
+/* A phone on its side: the image needs the lines the hint would take. */
+@media (max-height: 500px) { .is-phone .region-editor__footer { display: none; } }
+
+/* Obsidian's navigation bar floats over the bottom of a phone view. When the keyboard is open the bar is under it. */
+.is-phone .workspace-leaf-content .image-annotation-view { padding-bottom: calc(var(--view-bottom-spacing, 0px) + var(--size-4-2)); overflow: hidden; }
+.is-mobile .region-editor__toolbar .clickable-icon { width: 40px; height: 40px; }
+.is-mobile .region-editor__item-title { min-height: 44px; }
+.is-mobile .region-editor__more { width: 44px; height: 44px; }
 .modal .region-editor [hidden] { display: none; }
 .region-editor .clickable-icon:focus-visible, .region-editor__region:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 2px; }
 .ia-error { color: var(--text-error, #b52b35); }
@@ -69,8 +101,10 @@
 /* The crop block at the top of a region note, and inside every embed of one. */
 .region-crop { position: relative; margin: 0 0 var(--size-4-3); }
 .region-crop-image { display: block; width: 100%; max-height: 420px; border-radius: var(--radius-m); background: var(--background-secondary); }
-.region-crop-open { position: absolute; top: 6px; right: 6px; background: var(--background-primary); opacity: 0; transition: opacity 120ms; }
-.region-crop:hover .region-crop-open, .region-crop-open:focus-visible { opacity: 1; }
+/* On the left: Obsidian puts its own “Edit this block” button over the right corner. */
+.region-crop-open { position: absolute; top: 6px; left: 6px; background: var(--background-primary); opacity: 0; transition: opacity 120ms; }
+.region-crop:hover .region-crop-open, .region-crop-open:focus-visible, .is-mobile .region-crop-open { opacity: 1; }
+.is-mobile .region-crop-open { width: 44px; height: 44px; }
 .region-crop-message { margin: 0; color: var(--text-muted); font-size: var(--font-ui-small); }
 .region-editor__actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .region-editor__actions button { flex: 1; font-size: var(--font-ui-small); }
