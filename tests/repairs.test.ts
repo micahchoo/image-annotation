@@ -17,7 +17,7 @@ async function broken(notes: Record<string, string>, images?: string[], sizes?: 
   await store.load(last);
   const history = new RegionHistory(store, () => 0), plan = new RepairPlan(fake.app as never, store);
   const reread = async () => { for (const note of fake.files.keys()) await store.noteChanged(fake.file(note) as never); };
-  const take = async (proposal: Proposal, card = plan.cards[0]) => history.repair((n) => `repair of ${n}`, card.regions.map((region) => () => (proposal.edit === 'show' ? store.showHidden(region.notePath) : store.changeLines(fake.file(region.notePath) as never, region.id, proposal.edit(region)))));
+  const take = async (proposal: Proposal, card = plan.cards[0]) => history.repair((n) => `repair of ${n}`, card.regions.map((region) => () => (typeof proposal.edit === 'string' ? store.showHidden(region.notePath) : store.changeLines(fake.file(region.notePath) as never, region.id, proposal.edit(region)))));
   return { ...fake, store, history, plan, reread, take };
 }
 

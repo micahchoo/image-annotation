@@ -296,6 +296,15 @@ describe('editing a saved shape', () => {
     expect(options.onUpdate).toHaveBeenCalledWith(eyes, { type: 'rect', x: 0.2, y: 0.2, width: 0.4, height: 0.5 }, 'Eyes');
   });
 
+  it('says when a shape is begun, before the file can be written again, and warns while one is in progress', async () => {
+    const onBegin = vi.fn(), notify = vi.fn(), svg = mount([region('a', 'Eyes')], { selectedId: 'a', onBegin, notify }), status = () => q('.region-editor__status').textContent;
+    handle!.setImage('again.jpg', 'portrait.jpg', { width: 500, height: 500 }); expect(status()).toBe('The image file was written again.'); expect(onBegin).not.toHaveBeenCalled();
+    key(q('.region-editor'), 'r'); pointer(svg, 'pointerdown', 50, 50); expect(onBegin).toHaveBeenCalledTimes(1); pointer(svg, 'pointermove', 70, 70); pointer(svg, 'pointerup', 70, 70);
+    handle!.setImage('third.jpg', 'portrait.jpg', { width: 500, height: 500 }); expect(status()).toBe('The image file was written again. Look at your shape before you save it.'); expect(onBegin).toHaveBeenCalledTimes(1);
+    key(namer()!, 'Escape'); key(q('.region-editor'), 'p'); for (const [x, y] of [[10, 10], [30, 10], [30, 30]]) pointer(svg, 'pointerdown', x, y); expect(onBegin).toHaveBeenCalledTimes(2);
+    key(q('.region-editor'), 'v'); pointer(q('.region-editor__region'), 'pointerdown', 25, 25); expect(onBegin).toHaveBeenCalledTimes(3);
+  });
+
   it('moves the selected shape by dragging it', async () => {
     const eyes = region('a', 'Eyes'); const svg = mount([eyes], { selectedId: 'a' });
     const shape = q('.region-editor__region');

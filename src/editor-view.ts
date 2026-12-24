@@ -4,7 +4,8 @@ import type ImageAnnotationPlugin from './main';
 import { mountRegionEditor } from './region-editor';
 import { excerpt } from './region-note';
 import { counted } from './repairs';
-import { ROOT } from './store';
+import { isFile, ROOT } from './store';
+import { stampOf } from './pictures';
 import { RegionHistory } from './history';
 
 export const EDITOR_VIEW = 'image-annotation-editor';
@@ -35,6 +36,10 @@ export class ImageEditorView extends ItemView {
   /** The image as its regions record it. Its source note is settled once, then reused. */
   private image?: ImageRef;
   private sourceSettled = false;
+  /** The file as it was when it was put on the screen, and when the shape in progress was begun. A shape belongs to the picture that the owner saw. */
+  private shown?: string; private begun?: string; private loading?: string;
+  /** The tab shows no image, because its file was not there or could not be opened. */
+  private isEmpty = false;
   /**
    * What this tab changed, by image: undo never reaches an image that is not on screen, or another
    * tab's work. It ends with the tab, as a note's own undo does. A deleted note is then still in the trash.
@@ -76,10 +81,28 @@ export class ImageEditorView extends ItemView {
 
   /** Takes the regions as the store now reads them, and redraws the selected row. */
   refresh() {
+    // No event says that a file was removed and another one was put in its place under the same name.
+    if (this.state && this.stampAt(this.state.path) !== this.shown) this.plugin.run(() => this.reload());
     if (!this.handle || !this.state) return;
     this.handle.setRegions(this.plugin.store.regionsForImage(this.state.path));
     this.handle.refresh();
   }
+
+  /** The file holds another picture now. The regions stay, and so does what is being drawn. */
+  async reload() {
+    const path = this.state?.path, url = path && this.plugin.resourceUrl(path);
+    if (!url) return;
+    if (!this.handle) { if (this.isEmpty) { this.isEmpty = false; await this.mount(); } return; }
+    const stamp = this.stampAt(path);
+    if (stamp === this.loading) return;
+    this.loading = stamp;
+    const size = await this.plugin.imageSize(url).catch(() => undefined);
+    if (this.loading === stamp) this.loading = undefined;
+    // A later write that was opened faster is on the screen already.
+    if (this.handle && size && this.state?.path === path && this.stampAt(path) === stamp) { this.shown = stamp; this.handle.setImage(url, path, size); }
+  }
+
+  private stampAt(path: string) { const file = this.app.vault.getAbstractFileByPath(path); return isFile(file) ? stampOf(file) : undefined; }
 
   /** Redraws only the selected row: its note's text or its backlinks changed, not the regions. */
   refreshDetails() { this.handle?.refresh(); }
@@ -87,6 +110,11 @@ export class ImageEditorView extends ItemView {
   /** Says how many regions of this image the list cannot show, and leads to their repair. */
   private renderNotice(el: HTMLElement) {
     const path = this.state?.path, broken = this.plugin.store.brokenRegions().filter(({ imagePath }) => imagePath === path);
+    const changed = this.plugin.pictures?.changes().filter((change) => change.path === path) ?? [], regions = changed.flatMap((change) => change.regions);
+    if (!broken.length && regions.length) {
+      el.createSpan({ text: changed.some(({ from }) => from) ? `${counted(regions.length, 'region')} on this image ${regions.length === 1 ? 'was' : 'were'} on another picture before.` : `The picture changed under ${counted(regions.length, 'region')}.` });
+      el.createEl('button', { text: 'Look…' }).addEventListener('click', () => this.plugin.openRepair(regions[0].region.notePath));
+    }
     if (!broken.length) return;
     el.createSpan({ text: this.plugin.resourceUrl(path!) ? `${counted(broken.length, 'region')} of this image cannot be shown.` : 'This image is not in the vault any more.' });
     el.createEl('button', { text: 'Repair…' }).addEventListener('click', () => this.plugin.openRepair(broken[0].notePath));
@@ -119,16 +147,19 @@ export class ImageEditorView extends ItemView {
     /** Redraws every place that shows a region after a step, whether its note is there or not. */
     const stepped = async (step: Promise<HistoryStep | undefined>) => { try { return await step; } finally { this.plugin.regionsChanged(); } };
     const url = this.plugin.resourceUrl(state.path);
-    if (!url) { this.contentEl.createEl('p', { cls: 'ia-error', text: `The image “${state.path}” is not in this vault.` }); this.contentEl.createEl('button', { text: 'Repair its regions…' }).addEventListener('click', () => this.plugin.openRepair()); return; }
+    if (!url) { this.isEmpty = true; this.contentEl.createEl('p', { cls: 'ia-error', text: `The image “${state.path}” is not in this vault.` }); this.contentEl.createEl('button', { text: 'Repair its regions…' }).addEventListener('click', () => this.plugin.openRepair()); return; }
     this.image = { path: state.path, ...(state.articlePath ? { articlePath: state.articlePath } : {}), ...(state.originalUrl ? { originalUrl: state.originalUrl } : {}) };
     this.sourceSettled = !!state.articlePath;
-    const size = await this.plugin.imageSize(url);
+    const stamp = this.stampAt(state.path), size = await this.plugin.imageSize(url).catch((error) => { this.isEmpty = true; this.shown = stamp; throw error; });
+    this.isEmpty = false; this.shown = this.begun = stamp;
     this.contentEl.addClass('image-annotation-view');
     this.handle = mountRegionEditor(this.contentEl, {
       source: { ...this.image, ...size }, imageUrl: url, regions: store.regionsForImage(state.path), selectedId: state.selectedId,
-      onCreate: async (geometry, title) => { const region = await history.create(await this.settledImage(), geometry, title); this.plugin.regionsChanged(region.notePath); return region; },
+      onCreate: async (geometry, title) => { const seen = this.begun; const region = await history.create(await this.settledImage(), geometry, title); this.plugin.pictures?.written(region, seen); this.plugin.regionsChanged(region.notePath); return region; },
+      // Read now, before the file can be written again.
+      onBegin: () => { this.begun = this.shown; void this.plugin.pictures?.look(this.state?.path ?? state.path); },
       onOpenNote: (region) => this.plugin.run(() => this.openBeside(region)),
-      onUpdate: async (region, geometry, title) => { const updated = await history.update(region, geometry, title); this.plugin.regionsChanged(updated.notePath); return updated; },
+      onUpdate: async (region, geometry, title) => { const seen = this.begun; const updated = await history.update(region, geometry, title); if (updated.geometry !== region.geometry) this.plugin.pictures?.written(updated, seen); this.plugin.regionsChanged(updated.notePath); return updated; },
       onDelete: async (region) => {
         if (!(await this.plugin.confirmDelete(region))) return undefined;
         const says = await history.remove(region); this.plugin.regionsChanged(region.notePath); return says;
@@ -145,6 +176,8 @@ export class ImageEditorView extends ItemView {
       renderNotice: (el) => this.renderNotice(el),
       onOpenArticle: this.image.articlePath ? () => this.plugin.run(() => this.plugin.openArticle(this.image!)) : undefined,
     });
+    // What the owner draws from now on is on this picture.
+    void this.plugin.pictures?.look(state.path);
   }
 
   /** What the row of the selected region shows: the start of its text, and the notes it is used in. */

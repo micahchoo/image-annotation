@@ -1,3 +1,28 @@
+# 0.6.0
+
+Know when a picture changed under its regions. Tested on the desktop and in phone emulation, on Obsidian 1.16.2.
+
+A region is a place in a picture. If you crop or turn the picture, or put another picture in the same file, the region stays at its place and marks something else. Before this version, nothing told you.
+
+- When an image file holds another picture than the one you drew regions on, a notice says so, once, if the change shows in a small copy of the picture. This also works when the file changed while Obsidian was closed. On the desktop, the status bar shows how many pictures changed since you last looked at the list. The crop in a region's note and the editor of the image say it too.
+- After a new size, another compression, more contrast, or a change of only the metadata, the regions are still right and there is normally no notice. A strong change of light, or a drawing over the picture, can bring one for a region that is still right.
+- The question stays when the image is renamed by a sync or outside Obsidian, and when you undo a change or a repair. It ends when you draw the shape on the new picture, press **Leave … as they are**, or lead the region to that image with a repair, and when the old picture is back. If you change the image link in a region's note yourself, the plugin asks about that picture too.
+- If the file is written again while you draw, the shape belongs to the picture that you began it on, and the plugin asks about it. A line below the image tells you to look at your shape. On a phone on its side, a notice does.
+- The plugin compares small copies of 160 pixels, so it does not notice everything. A few other digits in a table, other small letters, another colour that is as light as the old one, another screenshot of the same program, or another picture that looks nearly the same can come without a notice. The same is true when lines, squares or stripes moved by about one whole line. A shape that you type in a note, or that comes from another device, is taken as right for the picture that is there then. No notice does not prove that a picture is the same.
+- **Repair image regions** shows the picture before and now, with the outlines of your regions, and both sizes in pixels. The picture before is a small copy.
+- The plugin does not move regions to a new place. On a form or on ruled paper, a wrong place can look as right as the true one. **Open in the editor** takes you to the region, and you correct it there. The region is then right for the new picture.
+- The button **Leave … as they are** says that the regions are right. The plugin does not ask again for this picture, also not on your other devices when `Image Annotation/index.json` is synced. A device that still has version 0.5.0 removes the answers from that file, so update all of them. Undo takes the answer back. It changes no note.
+- If a region's shape or image was changed in its note since the list showed it, the plugin takes no answer for that region and says why. This includes text that you typed and that is not saved yet.
+- To know this, the plugin keeps a small copy of each image with regions, about 5 KB, on this device only. The copies are not in your vault and are not synced. After the update, it reads each of these images once, with rests between them. In a large vault this takes many minutes, and until it ends a notice about a changed picture can take more than a minute and a half. Later it reads an image again only when its size or date changed. It reads a file that is saved often less often, but at once when you begin a shape on it.
+- **Notice changed pictures** is a new setting. Turn it off to stop the reading and to delete the small copies, all that the plugin remembered of the pictures, and your answers in `index.json`. The setting goes with the plugin's settings when you sync them, and then the same happens on the other device.
+- A photo from a phone can have a short film, or a second picture, behind the picture in its file. In a JPEG file, the plugin compares only the picture that you see. The end of the list names the images that the plugin cannot watch.
+- While the list is in front, the notice about a changed picture waits until you close the list or go to another tab.
+- Fixed: when an image file got another picture, a crop in an open note, and an open editor, showed the old picture until you opened them again. This is also right now when the file was deleted and came back.
+
+The plugin cannot know about changes from before this version. It also does not read images above 300 MB or 250 million pixels, or above 40 MB or 50 million pixels on a phone.
+
+Region notes keep their format. `Image Annotation/index.json` now also holds your answers: the `region_id`, the shape and a short code of the picture.
+
 # 0.5.0
 
 Find and repair regions that cannot be shown. Tested on the desktop and in phone emulation, on Obsidian 1.16.2.

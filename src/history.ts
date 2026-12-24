@@ -3,7 +3,7 @@ import { Refused, type RegionStore } from './store';
 import { isTranslation } from './geometry';
 
 /** Steps kept. A step is small, but a deleted note is held whole. */
-const LIMIT = 100;
+export const STEPS = 100;
 
 /** One change, with what is needed to take it back, and to check first that it still stands. */
 type Step =
@@ -158,7 +158,7 @@ export class RegionHistory implements EditorHistory {
   }
   private record(step: Step) {
     this.done.push(step); this.undone = [];
-    if (this.done.length > LIMIT) this.done.shift();
+    if (this.done.length > STEPS) this.done.shift();
   }
   private describe(step: Step) {
     if (step.kind === 'repaired') return step.what(step.changes.length);

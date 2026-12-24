@@ -1,15 +1,18 @@
 import { FuzzySuggestModal, ItemView, Scope, setIcon, setTooltip, TFile, type App, type WorkspaceLeaf } from 'obsidian';
 import type ImageAnnotationPlugin from './main';
 import type { BrokenRegion, Geometry, NoteChange } from './types';
+import { addressOf } from './picture-read';
 import { counted, RepairPlan, type Card, type Proposal } from './repairs';
 import { geometryToSvgPoints } from './geometry';
 import { isImage } from './image-paths';
-import { excerpt, titleOf } from './region-note';
+import { excerpt, formatShape, titleOf } from './region-note';
 import { UNDO_KEYS, wayOf, type Way } from './region-editor';
 
 export const REPAIR_VIEW = 'image-annotation-repair';
 /** Cards drawn at once, and regions on one card. The rest comes when the owner asks. */
 const CARDS = 20, ROWS = 10;
+/** Pictures named in the line about those that are not watched. */
+const UNWATCHED = 10;
 /** Milliseconds in which a pointer does nothing after the list changed: what was under it may be another thing now. */
 const STILL = 500;
 let named = 0;
@@ -35,7 +38,7 @@ export class RepairView extends ItemView {
   private seek: string | undefined;
   /** What a card says that closes now, when an undo or a redo closed it. */
   private says: string | undefined;
-  private summary!: HTMLElement; private status!: HTMLElement; private list!: HTMLElement; private all!: HTMLButtonElement; private more!: HTMLButtonElement;
+  private summary!: HTMLElement; private status!: HTMLElement; private list!: HTMLElement; private blind!: HTMLElement; private all!: HTMLButtonElement; private more!: HTMLButtonElement;
   private ways!: Record<Way, HTMLButtonElement>;
 
   constructor(leaf: WorkspaceLeaf, private readonly plugin: ImageAnnotationPlugin) {
@@ -61,6 +64,7 @@ export class RepairView extends ItemView {
     this.ways = { undo: button('undo', 'undo-2'), redo: button('redo', 'redo-2') };
     this.status = bar.createDiv({ cls: 'ia-repair__status', attr: { role: 'status', 'aria-live': 'polite' } });
     this.list = this.contentEl.createDiv({ cls: 'ia-repair__list' });
+    this.blind = this.contentEl.createDiv({ cls: 'ia-repair__blind' });
     this.more = this.button(this.contentEl, '', () => { this.room += CARDS; void this.draw(); });
     this.registerEvent(this.app.vault.on('rename', (file, oldPath) => { for (const face of this.faces.values()) if (face.chosen === oldPath) { face.chosen = file.path; this.refresh(); } }));
     if (this.plugin.isReady) await this.plugin.store.findHidden();
@@ -90,7 +94,7 @@ export class RepairView extends ItemView {
   private async draw(): Promise<void> {
     // A tab that Obsidian restores at its start opens before the notes are read. It is drawn again then.
     if (!this.plugin.isReady) { this.summary.setText('Reading the regions…'); this.all.hide(); this.more.hide(); return; }
-    const plan = this.plan = new RepairPlan(this.app, this.plugin.store), byKey = new Map(plan.cards.map((card) => [card.key, card]));
+    const plan = this.plan = new RepairPlan(this.app, this.plugin.store, this.plugin.pictures?.changes()), byKey = new Map(plan.cards.map((card) => [card.key, card]));
     const sought = this.seek && plan.cards.find((card) => card.regions.some(({ notePath }) => notePath === this.seek));
     this.seek = undefined;
     if (sought) this.room = Math.max(this.room, plan.cards.indexOf(sought) + 1);
@@ -106,14 +110,27 @@ export class RepairView extends ItemView {
     await Promise.all(drawing);
     if (plan !== this.plan) return;
     this.head(plan, plan.cards.filter(({ key }) => !this.faces.has(key)).length);
-    if (this.app.workspace.getActiveViewOfType(RepairView) === this) this.plugin.watch.looked();
+    if (this.app.workspace.getActiveViewOfType(RepairView) === this) this.plugin.listSeen();
     if (sought) { const el = this.faces.get(sought.key)!.el; el.scrollIntoView({ block: 'start' }); el.focus({ preventScroll: true }); }
   }
 
+  /** The pictures that are not watched. A region on one of them is never asked about, so the list says it. */
+  private unwatched() {
+    const held = this.plugin.pictures?.unwatched() ?? [], why = { damaged: 'it cannot be opened', large: 'it is too large', changing: 'its size on the disk is not what Obsidian says' };
+    this.blind.empty(); this.blind.toggle(held.length > 0);
+    if (!held.length) return;
+    this.blind.createEl('p', { text: `The plugin does not notice a change of ${held.length === 1 ? 'this picture' : `these ${held.length} pictures`}:` });
+    const list = this.blind.createEl('ul');
+    for (const one of held.slice(0, UNWATCHED)) list.createEl('li', { text: `“${one.path}”: ${why[one.why]}.` });
+    if (held.length > UNWATCHED) list.createEl('li', { text: `and ${held.length - UNWATCHED} more.` });
+  }
+
   private head(plan: RepairPlan, hidden: number) {
+    this.unwatched();
     const active = this.contentEl.ownerDocument.activeElement, had = active === this.all || active === this.more;
-    const count = plan.cards.reduce((sum, { regions }) => sum + regions.length, 0), sure = plan.sure(), regions = sure.reduce((sum, { card }) => sum + card.regions.length, 0);
-    this.summary.setText(count ? `${counted(count, 'region')} cannot be shown. What you wrote in ${count === 1 ? 'it' : 'them'} is still in the ${count === 1 ? 'note' : 'notes'}.${sure.length > 1 ? ` ${regions} of them ${regions === 1 ? 'has' : 'have'} a certain repair.` : ''}` : 'Every region can be shown.');
+    const sum = (cards: Card[]) => cards.reduce((all, { regions }) => all + regions.length, 0), pictures = plan.cards.filter(({ change }) => change), count = sum(plan.cards) - sum(pictures), on = sum(pictures), sure = plan.sure(), regions = sure.reduce((sum, { card }) => sum + card.regions.length, 0);
+    const changed = pictures.length ? ` ${counted(on, 'region')} ${on === 1 ? 'was' : 'were'} on another picture before.` : '';
+    this.summary.setText(`${count ? `${counted(count, 'region')} cannot be shown. What you wrote in ${count === 1 ? 'it' : 'them'} is still in the ${count === 1 ? 'note' : 'notes'}.${sure.length > 1 ? ` ${regions} of them ${regions === 1 ? 'has' : 'have'} a certain repair.` : ''}` : 'Every region can be shown.'}${changed}`);
     this.all.toggle(sure.length > 1); this.all.setText(`Repair those ${regions}`);
     setTooltip(this.all, 'A link without quotation marks, a region_id that is missing, or a hidden name. No region goes to another image. You can undo it.');
     this.more.toggle(hidden > 0); this.more.setText(`Show ${Math.min(CARDS, hidden)} more of ${hidden}`);
@@ -132,16 +149,18 @@ export class RepairView extends ItemView {
     const proposals = await this.plugin.attempt(() => this.plan!.proposals(card)) ?? [];
     if (face.chosen && !this.app.vault.getAbstractFileByPath(face.chosen)) face.chosen = undefined;
     if (face.chosen) proposals.unshift(this.plan!.chosen(card, face.chosen));
-    const drawn = JSON.stringify([card.regions.map(({ notePath, found }) => [notePath, found]), face.rows, proposals]);
+    const drawn = JSON.stringify([card.regions.map(({ notePath, found }) => [notePath, found]), face.rows, proposals, proposals.map(({ image }) => image && this.plugin.resourceUrl(image))]);
     face.card = card;
     if (face.isOpen && face.drawn === drawn) return;
     const { el } = face, focused = el.contains(el.ownerDocument.activeElement) ? (el.ownerDocument.activeElement as HTMLElement).dataset.act : undefined;
     face.drawn = drawn; face.isOpen = true; face.says = undefined; this.movedAt = performance.now();
     el.empty(); el.removeClass('is-done');
     this.title(face); el.createEl('p', { text: card.reason });
+    if (card.change) this.before(face, card);
     for (const proposal of proposals) this.proposal(face, proposal, proposal === proposals[0] && (proposal.isSure || !!face.chosen));
-    if (!proposals.length) el.createEl('p', { cls: 'ia-repair__why', text: card.fault === 'image' ? 'No image in this vault has its name or its size. Put the image back, or choose another.' : card.fault === 'link' ? 'Choose the image that this region is part of.' : 'The plugin cannot repair this safely. Open the note and correct it.' });
+    if (!proposals.length && !card.change) el.createEl('p', { cls: 'ia-repair__why', text: card.fault === 'image' ? 'No image in this vault has its name or its size. Put the image back, or choose another.' : card.fault === 'link' ? 'Choose the image that this region is part of.' : 'The plugin cannot repair this safely. Open the note and correct it.' });
     if (card.fault === 'image' || card.fault === 'link') this.button(el, proposals.length ? 'Choose another image…' : 'Choose an image…', () => this.choose(face)).dataset.act = 'choose';
+    if (card.change) this.button(el, 'Open in the editor', () => this.plugin.openRegion(card.regions[0].id)).dataset.act = 'editor';
     this.rows(face);
     if (focused) (el.querySelector<HTMLElement>(`[data-act="${CSS.escape(focused)}"]`) ?? el).focus({ preventScroll: true });
   }
@@ -153,14 +172,25 @@ export class RepairView extends ItemView {
     const { card } = face, row = face.el.createDiv({ cls: 'ia-repair__proposal' }), url = proposal.image && this.plugin.resourceUrl(proposal.image);
     if (url) this.picture(row, url, proposal.outlines);
     const text = row.createDiv({ cls: 'ia-repair__text' });
-    if (proposal.image) text.createDiv({ cls: 'ia-repair__path', text: proposal.image });
+    if (proposal.image) text.createDiv({ cls: 'ia-repair__path', text: card.change ? 'Now' : proposal.image });
     text.createDiv({ cls: 'ia-repair__why', text: proposal.why });
     if (proposal.lines) {
       const lines = text.createEl('pre');
       for (const [sign, part] of [['−', proposal.lines.before], ['+', proposal.lines.after]] as const) for (const line of part.split('\n')) lines.createDiv({ text: `${sign} ${line}` });
     }
-    const button = this.button(text, card.regions.length > 1 ? `${proposal.action} for ${counted(card.regions.length, 'region')}` : proposal.action, () => void this.repair([{ card, proposal }], face), isFirst ? 'mod-cta' : '');
+    const button = this.button(text, proposal.about ? proposal.about.button : card.regions.length > 1 ? `${proposal.action} for ${counted(card.regions.length, 'region')}` : proposal.action, () => void this.repair([{ card, proposal }], face), isFirst ? 'mod-cta' : '');
     button.dataset.act = `${proposal.action} ${proposal.image ?? ''} ${proposal.why}`;
+  }
+
+  /** The small copy of the picture that the regions were drawn on, with the regions. */
+  private before({ el }: Face, { change, regions }: Card) {
+    const row = el.createDiv({ cls: 'ia-repair__proposal' }), figure = row.createDiv(), text = row.createDiv({ cls: 'ia-repair__text' });
+    text.createDiv({ cls: 'ia-repair__path', text: 'Before' });
+    const why = text.createDiv({ cls: 'ia-repair__why' });
+    void this.plugin.pictures?.small(change!.was.hash).then((small) => {
+      why.setText(small ? 'A small copy of the picture that the regions were on. The plugin has no other copy of it.' : 'The plugin has no copy of the picture that the regions were on.');
+      if (small) this.picture(figure, addressOf(small), regions.flatMap(({ geometry }) => geometry ?? []));
+    }, () => undefined);
   }
 
   /** The image with the outlines of the regions on it, so the owner sees if they fit. */
@@ -221,30 +251,38 @@ export class RepairView extends ItemView {
   /** Takes one proposal for each card, as one step to undo. */
   private async repair(taken: Array<{ card: Card; proposal: Proposal }>, face?: Face): Promise<void> {
     if (this.busy) return;
-    const { store, repairs } = this.plugin, total = taken.reduce((sum, { card }) => sum + card.regions.length, 0);
+    const { store, repairs, pictures } = this.plugin, total = taken.reduce((sum, { card }) => sum + card.regions.length, 0);
+    const [{ card: { change } = {}, proposal: { about } = {} } = {}] = taken;
     this.busy = true; this.contentEl.addClass('is-busy');
     let done = 0;
     const repaired = new Set<Card>();
-    const write = async (region: BrokenRegion, { edit }: Proposal): Promise<NoteChange> => {
+    const write = async (region: BrokenRegion, { edit, image }: Proposal): Promise<NoteChange> => {
       if (++done % 50 === 0) this.status.setText(`Repairing ${done} of ${total}…`);
       if (edit === 'show') return store.showHidden(region.notePath);
+      if (change && !pictures!.isAt(change.path, change.now.hash)) throw new Error(`“${titleOf(region.notePath)}”: its picture changed again`);
       const file = this.app.vault.getAbstractFileByPath(region.notePath);
       if (!(file instanceof TFile)) throw new Error(`“${titleOf(region.notePath)}” is not in the vault any more`);
-      try { return await store.changeLines(file, region.id, edit(region)); }
-      catch (error) { throw new Error(`“${titleOf(region.notePath)}”: ${error instanceof Error ? error.message : String(error)}`); }
+      try {
+        if (edit === 'leave') { about!.check(region)(await store.textNow(file)); return { answer: pictures!.answer(region, change!.path, region.found!, change!.now.hash) }; }
+        const written = await store.changeLines(file, region.id, edit(region));
+        // The owner saw the outline on this image.
+        const answer = (region.fault === 'image' || region.fault === 'link') && image && region.geometry ? pictures?.accept(region, image, formatShape(region.geometry)) : undefined;
+        return answer ? { ...written, answer } : written;
+      } catch (error) { throw new Error(`“${titleOf(region.notePath)}”: ${error instanceof Error ? error.message : String(error)}`); }
     };
     const one = async (card: Card, region: BrokenRegion, proposal: Proposal) => { const change = await write(region, proposal); repaired.add(card); return change; };
     try {
-      const { changes, refused } = await repairs.repair((count) => `repair of ${taken.length === 1 && total === 1 ? `“${titleOf(taken[0].card.regions[0].notePath)}”` : counted(count, 'region')}`, taken.flatMap(({ card, proposal }) => card.regions.map((region) => () => one(card, region, proposal))));
+      if (change && !await pictures!.isStill(change.path, change.now.hash)) { this.plugin.pictures!.changed(); throw new Error('The picture changed again, so nothing was changed. The plugin looks at it in a moment.'); }
+      const { changes, refused } = await repairs.repair((count) => `${about ? 'answer about' : 'repair of'} ${taken.length === 1 && total === 1 ? `“${titleOf(taken[0].card.regions[0].notePath)}”` : counted(count, 'region')}`, taken.flatMap(({ card, proposal }) => card.regions.map((region) => () => one(card, region, proposal))));
       for (const { card, proposal } of taken) if (repaired.has(card)) {
         const held = this.faces.get(card.key);
-        if (held) held.says = card.fault === 'image' || card.fault === 'link' ? `Repaired. ${card.regions.length === 1 ? 'The region is' : 'The regions are'} now on “${proposal.image!}”.` : 'Repaired.';
+        if (held) held.says = proposal.about ? proposal.about.done : card.fault === 'image' || card.fault === 'link' ? `Repaired. ${card.regions.length === 1 ? 'The region is' : 'The regions are'} now on “${proposal.image!}”.` : 'Repaired.';
       }
       await this.caughtUp(changes);
       // An editor goes with its image only when no region waits for the old one any more.
       const waiting = new Set(store.brokenRegions().map(({ imagePath }) => imagePath));
       for (const { card, proposal } of taken) if (repaired.has(card) && proposal.image && card.fault === 'image' && card.imagePath && !waiting.has(card.imagePath)) this.plugin.imageReplaced(card.imagePath, proposal.image);
-      this.say(`${changes.length ? `Repaired ${counted(changes.length, 'note')}. Undo takes it back.` : 'Nothing was changed.'}${refused.length ? ` ${counted(refused.length, 'note')} could not be repaired. ${refused[0]}.` : ''}`);
+      this.say(`${changes.length ? about ? `${refused.length ? `Left ${counted(changes.length, 'region')}.` : about.done} Undo takes it back.` : `Repaired ${counted(changes.length, 'note')}. Undo takes it back.` : 'Nothing was changed.'}${refused.length ? ` ${counted(refused.length, 'note')} could not be ${about ? 'answered for' : 'repaired'}. ${refused[0]}.` : ''}`);
     } catch (error) { this.say(error instanceof Error ? error.message : String(error)); }
     finally { this.busy = false; this.contentEl.removeClass('is-busy'); await this.draw(); if (face) face.el.focus({ preventScroll: true }); }
   }
@@ -255,7 +293,7 @@ export class RepairView extends ItemView {
     try {
       const taken = await this.plugin.repairs[way]();
       if (taken) await this.caughtUp([]);
-      this.says = 'Repaired.'; this.say(taken?.message ?? `Nothing to ${way}.`);
+      this.says = taken?.message; this.say(taken?.message ?? `Nothing to ${way}.`);
     } catch (error) { this.say(error instanceof Error ? error.message : String(error)); }
     finally { this.busy = false; await this.draw(); this.says = undefined; }
   }

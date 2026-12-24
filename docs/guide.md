@@ -109,6 +109,63 @@ An image that you moved to another folder often needs no repair, because a link 
 Press Ctrl+Z, or select **Undo**, to take a repair back. This works until you restart Obsidian, even if you close the list.
 If a repair could change another property, the plugin does not propose it. Open the note and correct it.
 
+## If a picture changes under its regions
+
+A region is kept as fractions of the image's width and height. If the file gets another picture, the region stays at the same fractions, on something else.
+The plugin compares the picture in the file with a small copy of the one that the region was on. It tells you once when it cannot show that the region is still on the same part. While the list of regions to repair is in front, the notice waits. It comes when you close the list or go to another tab.
+The question ends when you draw the shape on the new picture, press **Leave … as they are**, or lead the region to that image with a repair, and when the old picture is back. It does not end when the image is renamed, when a sync brings it, or when you undo your change.
+
+Run **Image Annotation: Repair image regions**, or select **Look…** in the notice, in the region's note or in the editor.
+
+| What happened to the picture | What the plugin does in nearly all cases |
+| --- | --- |
+| Another size, compression or contrast, or only the metadata | Nothing. The regions are right |
+| Cropped, a margin added, mirrored, turned, tilted or bent | Tells you |
+| Something drawn on it | Can tell you about the regions that it touches. If the picture has little in it, it can tell you about all of them |
+| The same page with other content, such as another line of text | Tells you about the regions on that content, if it is large enough to show in a small copy |
+| Another picture | Tells you |
+
+The list shows the picture before and now, with the outlines of your regions on both.
+
+- **Open in the editor** lets you correct the regions. A region that you change there is right for the picture that you see. If the file is written again before you save a shape, the shape belongs to the picture that you began it on, and the plugin asks about it.
+- The button **Leave … as they are** says that all these regions are right on this picture. Press Ctrl+Z to take that back. It changes no note.
+
+If you change the link in a region's note to another image yourself, the plugin asks about that picture too.
+
+The plugin does not move the regions for you. On a page that repeats, such as a form, a wrong place can look as right as the true one.
+
+If the shape or the image in a region's note was changed since the list showed it, the plugin takes no answer for that region, and says why.
+
+No notice does not prove that the picture is the same. The plugin compares copies of 160 pixels, and these changes can be too small for them:
+
+- other digits or small letters, such as one other number in a table,
+- another colour that is as light as the old one,
+- another page or screenshot with the same layout, under the parts that look alike,
+- a tilt, a turn or a cut that a plain or very soft picture hardly shows,
+- lines, squares or stripes that moved by about one whole line, because the page looks the same then,
+- another picture in the place of one that has nearly nothing in it, or only very faint things,
+- another picture that looks nearly the same as the old one. In a test, 15 of 470 regions on such pictures came without a notice.
+
+There are four more cases without a notice:
+
+- A shape that you type in a note, or that comes from another device, is taken as right for the picture that is there then.
+- A picture that changed before the plugin read it for the first time is taken as it is.
+- If you copy a region while the plugin asks about it, the plugin asks about the copy too. But if the image was also renamed by a sync, or you changed the link by hand, the copy is taken as right.
+- If you take back **Leave … as they are**, and a sync then brings an older `index.json`, the answer in it counts again.
+
+If two devices see the change, each tells you, until one of them has your answer and sync brings it to the other. A device that still has version 0.5.0 removes the answers from `index.json`, so update all your devices.
+
+### What is remembered, and what it costs
+
+For each image with regions, the plugin keeps a copy that is 160 pixels wide or high, about 5 KB, in the storage of Obsidian on this device. It is not in the vault and is not synced. If the system clears that storage, the plugin begins again with the pictures as they are then.
+It reads each image once after you install it, one at a time, with rests between them. After that it reads an image only when its size or date changed. On a phone it rests longer, and it stops while Obsidian is in the background. A file that is saved often, such as a drawing, is read less often, also while it is open in the editor. When you begin a shape on it, the plugin reads it at once.
+In a large vault, the first look takes many minutes. During that time, a notice about a changed picture can take more than a minute and a half.
+It does not read images above 300 MB or 250 million pixels, or above 40 MB or 50 million pixels on a phone. The end of the list names the images with regions that are too large or that cannot be opened. The plugin notices no change of them. It tries an image that it cannot open again when the file changes, and once after each start of Obsidian.
+
+A phone can keep a short film, or a second picture, in the file of a photo. In a JPEG or PNG file, the plugin compares only the picture that you see. Another film behind the same picture changes nothing. If the end of the picture is missing in a file, the plugin waits a minute for the rest. Then it compares what is there.
+
+To stop this, turn off **Settings → Image Annotation → Notice changed pictures**. That deletes the copies, everything else the plugin remembered of the pictures, and your answers in `index.json`. If you sync the plugin's settings, this happens on your other devices too.
+
 ## Editor keys
 
 | Key | Action |
@@ -162,7 +219,7 @@ Image Annotation/
   Media/       local copies of web images, named "<source note> - image - b2df.jpg"
 ```
 
-The region notes are the record. The plugin rewrites `index.json` from them. It also keeps the last shape, image and `region_id` of broken notes, to repair them.
+The region notes are the record. The plugin rewrites `index.json` from them. It also keeps the last shape, image and `region_id` of broken notes, to repair them, and your answers about changed pictures.
 Each region is its own file, so sync merges changes to different regions without conflict.
 
 A web image saved from two notes is one local copy: the plugin compares the image's content, not its name.
@@ -170,7 +227,7 @@ A web image saved from two notes is one local copy: the plugin compares the imag
 A copy of a region note made with **Make a copy** becomes a separate region with its own `region_id`.
 
 Rename images inside Obsidian while the plugin is enabled, so the `image` property follows. If you did it elsewhere, see [Repair regions that cannot be shown](#repair-regions-that-cannot-be-shown).
-Changes to an image's content can invalidate a region's shape.
+If an image gets another picture, see [If a picture changes under its regions](#if-a-picture-changes-under-its-regions).
 
 ## Web images and privacy
 

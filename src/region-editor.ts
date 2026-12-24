@@ -590,6 +590,7 @@ export function mountRegionEditor(container: HTMLElement, options: RegionEditorO
   };
   const startDrag = (event: PointerEvent, region: Region, handle: number | undefined, grip?: Point) => {
     if (!options.onUpdate) return;
+    options.onBegin?.();
     drag = { region, handle, grip, from: grip ? unboundedPoint(event) : pointFromEvent(event), screen: { x: event.clientX, y: event.clientY }, geometry: region.geometry, moved: false };
     (event.target as Element).setPointerCapture?.(event.pointerId);
   };
@@ -673,7 +674,7 @@ export function mountRegionEditor(container: HTMLElement, options: RegionEditorO
     };
   };
   const rectStroke = (event: PointerEvent) => {
-    const start = { x: event.clientX, y: event.clientY }; drawingStart = pointFromEvent(event);
+    const start = { x: event.clientX, y: event.clientY }; options.onBegin?.(); drawingStart = pointFromEvent(event);
     const travelled = (now: PointerEvent) => Math.hypot(now.clientX - start.x, now.clientY - start.y) >= TOUCH_THRESHOLD;
     return {
       move: (now: PointerEvent) => {
@@ -698,7 +699,7 @@ export function mountRegionEditor(container: HTMLElement, options: RegionEditorO
     if (polygonPoints.length >= 3 && (reaches(polygonPoints[0]) || (again && reaches(polygonPoints[polygonPoints.length - 1])))) {
       return { move: () => undefined, end: finishPolygon, undo: () => undefined };
     }
-    takenPoints = [];
+    takenPoints = []; if (!polygonPoints.length) options.onBegin?.();
     const index = polygonPoints.push(point) - 1; drawPolygon();
     return {
       move: (now: PointerEvent) => { if (index >= polygonPoints.length) return; polygonPoints[index] = pointFromEvent(now); drawPolygon(); },
@@ -794,11 +795,12 @@ export function mountRegionEditor(container: HTMLElement, options: RegionEditorO
     if (mode === 'polygon') {
       const first = polygonPoints[0], last = polygonPoints[polygonPoints.length - 1];
       if (polygonPoints.length >= 3 && (screenDistance(point, first) <= CLOSE_REACH || screenDistance(point, last) <= CLOSE_REACH)) { finishPolygon(); return; }
-      takenPoints = []; polygonPoints.push(point); drawPolygon();
+      takenPoints = []; if (!polygonPoints.length) options.onBegin?.();
+      polygonPoints.push(point); drawPolygon();
       setStatus(polygonPoints.length < 3 ? HINTS.polygon : 'To finish, click the first point, double-click, or press Enter.');
       return;
     }
-    drawingStart = point; svg.setPointerCapture?.(event.pointerId);
+    options.onBegin?.(); drawingStart = point; svg.setPointerCapture?.(event.pointerId);
   }) as EventListener);
   // The press that finishes a polygon opens the name field; the browser would then move the focus to the image.
   listen(stage, 'mousedown', (event) => { if (namer && !namer.contains(event.target as Node)) event.preventDefault(); });
@@ -864,7 +866,14 @@ export function mountRegionEditor(container: HTMLElement, options: RegionEditorO
     destroy() { if (destroyed) return; endRename?.(false); destroyed = true; cleanups.splice(0).forEach((cleanup) => cleanup()); root.remove(); },
     cancel,
     pressKey,
-    setImage(url: string, path: string) { options.source.path = path; image.src = url; image.alt = path; },
+    setImage(url: string, path: string, size?: { width: number; height: number }) {
+      options.source.path = path; image.src = url; image.alt = path;
+      if (!size || destroyed) return;
+      Object.assign(options.source, size); image.width = size.width; image.height = size.height; setZoom(zoom);
+      // Only that it was written is known here: it can be the same picture.
+      if (drag || namer || drawingStart || polygonPoints.length) tell('The image file was written again. Look at your shape before you save it.');
+      else setStatus('The image file was written again.');
+    },
     setRegions(next: Region[]) { if (destroyed) return; showNotice(); if (drag || saving || endRename) pending = next; else applyRegions(next); },
     refresh() { if (!destroyed) select(regionById(selectedId), 'none'); },
     select(id: string) { const region = regionById(id); if (!region) return; select(region, 'scroll'); itemFor(id)?.querySelector<HTMLElement>('.region-editor__item-title')?.focus(); },

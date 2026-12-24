@@ -60,6 +60,11 @@ Each editor tab undoes its own changes, until you close it.
 If an image is renamed outside Obsidian, or a property is damaged, its regions cannot be shown. Your words stay in their notes.
 The plugin tells you once. Run **Image Annotation: Repair image regions** to see each region, the reason, and a repair to accept or undo.
 
+## If a picture changes
+
+If you crop or turn an image, or put another picture in its file, its regions mark something else. The plugin tells you once, if the change is large enough to show in a small copy of the picture.
+In **Repair image regions** you see the picture before and now, with your regions on both. Correct the regions in the editor, or leave them as they are. The plugin does not move them for you.
+
 ## The region note
 
 | Property | What it holds |
@@ -75,6 +80,8 @@ If the plugin does not know the source note, `source` stays empty for you to fil
 ## Settings
 
 **Region folder** sets where new region notes go. The default is `Regions`.
+
+**Notice changed pictures** tells you when a picture changed under its regions. It does not see small changes, such as another digit in a table. For this, the plugin keeps a small copy of each image with regions, on this device only. Turn it off to delete the copies and your answers about changed pictures.
 
 ## Your annotations stay in your vault
 

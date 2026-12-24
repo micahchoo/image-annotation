@@ -298,6 +298,7 @@ export class RegionStore {
 
   /** Takes a repair back, or makes it again. Refuses when the note does not hold what the repair wrote. */
   async turnBack(change: NoteChange, back: boolean): Promise<NoteChange> {
+    if (!('file' in change) && 'answer' in change) { change.answer[back ? 'undo' : 'redo'](); return change; }
     if ('from' in change) { if (back) await this.move({ from: change.to, to: change.from }); else await this.move(change); return change; }
     const held = this.regions.get(change.id)?.notePath ?? this.broken.get(change.id)?.notePath, byId = held ? this.app.vault.getAbstractFileByPath(held) : null;
     const file = this.alive(change.file) ?? (isFile(byId) ? byId : undefined);
@@ -308,6 +309,8 @@ export class RegionStore {
     if (back && change.last) this.known.set(file.path, { ...change.last });
     try { await this.changeLines(file, change.id, () => ({ before, after }), true); }
     catch (error) { if (now) this.known.set(file.path, now); throw error; }
+    // The note is the change. When what the plugin remembered was removed since, nothing is left to take back.
+    try { change.answer?.[back ? 'undo' : 'redo'](); } catch (error) { if (!(error instanceof Refused)) throw error; }
     return { ...change, file };
   }
 
@@ -338,9 +341,9 @@ export class RegionStore {
   }
 
   /** The cache Image Graph reads: index version 1, with the connections of the old model left empty. */
-  indexText(): string {
+  indexText(answers: object = {}): string {
     const regions = this.allRegions().map(({ id, title, notePath, source, geometry }) => ({ id, title, notePath, source, geometry }));
-    const lastKnown = this.rememberable();
+    const known = this.rememberable(), lastKnown = Object.keys(answers).length ? { ...known, answers } : known;
     return `${JSON.stringify({ version: 1, regions, connections: [], ...(lastKnown ? { lastKnown } : {}) }, null, 2)}\n`;
   }
   /** What only this plugin reads from the index: the size of each image, the link of each region, and what the notes that cannot be shown were. No property of the owner. */
@@ -523,6 +526,9 @@ export class RegionStore {
     await adapter.rename(from, to);
     return { from, to };
   }
+
+  /** The text of a note, with what is typed in an open editor and not saved yet. */
+  async textNow(file: TFile): Promise<string> { await this.saveOpen(file); return this.app.vault.read(file); }
 
   /** Writes what is typed in open tabs of a note, so that a change starts from the note as it is seen. */
   private async saveOpen(file: TFile): Promise<void> {

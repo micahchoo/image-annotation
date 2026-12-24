@@ -11,6 +11,8 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 function parsed(lines: string): Properties | undefined {
   try { const value: unknown = parseYaml(lines); return value && typeof value === 'object' && !Array.isArray(value) ? value as Properties : undefined; } catch { return undefined; }
 }
+/** What the properties in a note's text hold. Undefined when they cannot be read. */
+export const propertiesIn = (text: string): Properties | undefined => { const head = headOf(text); return head === undefined ? undefined : parsed(yamlOf(head)); };
 const linesOf = (text: string, first: number, last: number) => text.split('\n').slice(first, last + 1).join('\n');
 
 /**

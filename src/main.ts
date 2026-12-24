@@ -12,6 +12,8 @@ import { RegionHistory } from './history';
 import { BrokenWatch } from './broken-watch';
 import { REPAIR_VIEW, RepairView } from './repair-view';
 import { counted } from './repairs';
+import { answersIn, Pictures, type Answers, type PictureChange } from './pictures';
+import { DeviceShelf } from './picture-shelf';
 
 /** A copy of a pre-0.2 index, kept once before the first cache write replaces it. Its regions had no notes. */
 const OLD_INDEX=`${ROOT}/index-0.1.json`;
@@ -31,6 +33,12 @@ export default class ImageAnnotationPlugin extends Plugin implements CropHost {
  /** The repairs made since Obsidian started. It is not the tab's own, so a closed tab does not take the way back with it. */
  repairs!:RegionHistory;
  watch!:BrokenWatch;
+ /** What this device knows of the pictures under the regions. Undefined when the owner turned it off. */
+ pictures?:Pictures;
+ /** On and off, one after the other: what is turned off removes what is kept, and must not remove it from the next. */
+ private watching:Promise<void>=Promise.resolve();
+ private signs={broken:0,pictures:0};
+ private sign!:HTMLElement;
  /** False until the notes are read. Until then nothing can be said about what is broken. */
  isReady=false;
  private imagesTimer:number|undefined;
@@ -43,12 +51,13 @@ export default class ImageAnnotationPlugin extends Plugin implements CropHost {
  private imageMenus=new WeakMap<Menu,ImageCandidate>();
  private sizes=new Map<string,Promise<{width:number;height:number}>>();
  private indexTimer:number|undefined;
+ private index?:{text:string;answers:Answers;isOld:boolean};
  async onload(){
-  this.settings={...DEFAULT_SETTINGS,...(await this.loadData() as Partial<Settings>|null)};
+  await this.readSettings();
   this.store=new RegionStore(this.app,()=>this.settings.regionFolder);
   this.repairs=new RegionHistory(this.store,path=>this.linkingNotes(path).length);
-  const sign=this.addStatusBarItem();sign.addClass('mod-clickable');sign.hide();this.registerDomEvent(sign,'click',()=>this.openRepair());
-  this.watch=new BrokenWatch(this.app,this.store,fresh=>this.tellBroken(fresh),unseen=>{sign.toggle(unseen>0);sign.setText(`${counted(unseen,'region')} to repair`);});
+  this.sign=this.addStatusBarItem();this.sign.addClass('mod-clickable');this.sign.hide();this.registerDomEvent(this.sign,'click',()=>this.openRepair());
+  this.watch=new BrokenWatch(this.app,this.store,fresh=>this.tellBroken(fresh),unseen=>this.showSigns({broken:unseen}));
   this.registerView(REPAIR_VIEW,leaf=>new RepairView(leaf,this));
   this.addCommand({id:'repair-regions',name:'Repair image regions',callback:()=>this.openRepair()});
   const settingsTab=new SettingsTab(this.app,this);this.addSettingTab(settingsTab);
@@ -91,18 +100,30 @@ export default class ImageAnnotationPlugin extends Plugin implements CropHost {
   // The metadata cache holds every note's properties only once the layout is ready.
   this.app.workspace.onLayoutReady(()=>this.run(async()=>{
    const index=this.app.vault.getAbstractFileByPath(INDEX_PATH);
-   await this.store.load(index instanceof TFile?await this.app.vault.read(index):undefined);this.isReady=true;this.regionsChanged();
+   const known=index instanceof TFile?await this.app.vault.read(index):undefined;
+   await this.store.load(known);this.isReady=true;this.regionsChanged();
    // Any note can change what a region row shows: its own text, or a new embed of it elsewhere.
    this.registerEvent(this.app.metadataCache.on('changed',file=>this.run(async()=>{if(await this.store.noteChanged(file))this.regionsChanged(file.path);else this.detailsChanged();})));
    // An image that comes back, or a link that now leads elsewhere, changes no note, so nothing above tells.
    this.registerEvent(this.app.metadataCache.on('resolve',file=>this.run(async()=>{if(await this.store.linksResolved(file))this.regionsChanged(file.path);})));
-   this.registerEvent(this.app.vault.on('create',file=>{if(isImage(file.path))this.imagesChanged(file.path);}));
-   this.registerEvent(this.app.vault.on('modify',file=>this.run(async()=>{if(!isImage(file.path))return;if(await this.store.imageChanged(file.path)){this.regionsChanged();return;}if(this.store.usesImage(file.path))this.indexChanged();this.redrawList();})));
+   this.registerEvent(this.app.vault.on('create',file=>{if(isImage(file.path)){this.pictureWritten(file.path);this.imagesChanged(file.path);this.redrawList();}}));
+   // News that came while the list was in front.
+   this.registerEvent(this.app.workspace.on('active-leaf-change',()=>this.pictures?.news()));
+   this.registerEvent(this.app.workspace.on('layout-change',()=>this.pictures?.news()));
+   this.registerEvent(this.app.vault.on('modify',file=>this.run(async()=>{
+    if(file.path===INDEX_PATH&&file instanceof TFile&&this.pictures){const text=await this.app.vault.read(file);this.pictures?.heard(this.known(text).answers);return;}
+    if(!isImage(file.path))return;
+    this.pictures?.changed();this.pictureWritten(file.path);
+    if(await this.store.imageChanged(file.path)){this.regionsChanged();return;}if(this.store.usesImage(file.path))this.indexChanged();this.redrawList();
+   })));
    this.registerEvent(this.app.vault.on('delete',file=>{if(file instanceof TFile&&isImage(file.path)){this.store.imageRemoved(file);this.imagesChanged(file.path);}if(this.store.noteRemoved(file.path))this.regionsChanged(file.path);}));
-   this.registerEvent(this.app.vault.on('rename',(file,oldPath)=>this.run(async()=>{if(!(file instanceof TFile))return;this.watch.renamed(oldPath,file.path);const used=this.store.fileRenamed(oldPath,file.path);if(await this.store.noteRenamed(file,oldPath)||used)this.regionsChanged(used?undefined:file.path);})));
+   this.registerEvent(this.app.vault.on('rename',(file,oldPath)=>this.run(async()=>{if(!(file instanceof TFile))return;this.watch.renamed(oldPath,file.path);this.pictures?.renamed(oldPath,file.path);const used=this.store.fileRenamed(oldPath,file.path);if(await this.store.noteRenamed(file,oldPath)||used)this.regionsChanged(used?undefined:file.path);})));
+   // Each is work of its own, with a rest before it. The disk is slow to list a large folder, so that comes last.
+   const rest=()=>new Promise(done=>window.setTimeout(done));
+   await rest();await this.watchPictures(known??'');await rest();
    if(await this.store.findHidden().catch(()=>false))this.regionsChanged();
   }));
-  this.register(()=>{window.clearTimeout(this.indexTimer);window.clearTimeout(this.imagesTimer);this.watch.stop();});
+  this.register(()=>{window.clearTimeout(this.indexTimer);window.clearTimeout(this.imagesTimer);this.watch.stop();this.pictures?.stop();});
  }
  onunload(){for(const modal of this.modals)modal.close();this.modals.clear();this.crops.clear();window.clearTimeout(this.detailsTimer);}
  private addImageMenuItem(menu:Menu,candidate:ImageCandidate){
@@ -129,6 +150,44 @@ export default class ImageAnnotationPlugin extends Plugin implements CropHost {
    part.createEl('button',{text:'Repair…',cls:'ia-notice-button'}).addEventListener('click',()=>{notice.hide();this.openRepair(fresh.length===1?fresh[0].notePath:undefined);});
   }),15000);
  }
+ private async readSettings(){this.settings={...DEFAULT_SETTINGS,...(await this.loadData() as Partial<Settings>|null)};}
+ /** A sync brought the settings of another device. */
+ onExternalSettingsChange(){this.run(async()=>{await this.readSettings();await this.watchPictures();});}
+ /** Begins to watch the pictures, or stops and removes what is remembered of them, as the setting says. `known` is the text of the index, when it was read just now. */
+ watchPictures(known?:string){return this.watching=this.watching.catch(()=>undefined).then(()=>this.followSetting(known));}
+ private async followSetting(known?:string){
+  if(!this.isReady||(this.settings.watchPictures&&this.pictures))return;
+  // Also without a watch: the setting can be turned off on another device while Obsidian is closed here.
+  if(!this.settings.watchPictures){const {pictures}=this;this.pictures=undefined;await(pictures?pictures.forget():new DeviceShelf(this.app).destroy());if(pictures){this.showSigns({pictures:0});this.redraw();}this.indexChanged();return;}
+  const index=this.app.vault.getAbstractFileByPath(INDEX_PATH),pictures=new Pictures(this.app,this.store,new DeviceShelf(this.app),{tell:fresh=>this.tellPictures(fresh),canTell:()=>!this.app.workspace.getActiveViewOfType(RepairView),changed:()=>{this.showSigns({pictures:pictures.unseen()});this.redraw();this.indexChanged();}});
+  this.pictures=pictures;
+  // Without a place to keep it, such as in a private window, everything else still works.
+  try{await pictures.start(answersIn(known??(index instanceof TFile?await this.app.vault.read(index):undefined)));}catch{pictures.stop();if(this.pictures===pictures)this.pictures=undefined;new Notice('This device cannot store small copies, so changed pictures are not noticed.',8000);return;}
+  this.showSigns({pictures:pictures.unseen()});
+  for(const editor of this.editors())if(editor.imagePath)void pictures.look(editor.imagePath);
+ }
+ /** Says once that pictures changed under their regions, with the way to the list. */
+ private tellPictures(fresh:PictureChange[]){
+  const names=[...new Set(fresh.map(({path})=>path))],regions=fresh.flatMap(({regions})=>regions);
+  this.showSigns({pictures:this.pictures!.unseen()});
+  const notice=new Notice(createFragment(part=>{
+   part.createDiv({text:`${names.length===1?fresh[0].from?`“${nameOf(names[0])}” is another picture than “${nameOf(fresh[0].from)}”`:`The picture “${nameOf(names[0])}” changed`:fresh.some(({from})=>from)?`${names.length} images hold other pictures than before`:`${names.length} pictures changed`}. ${counted(regions.length,'region')} on ${names.length===1?'it':'them'} can be on ${regions.length===1?'the wrong part':'the wrong parts'} now.`});
+   part.createEl('button',{text:'Look…',cls:'ia-notice-button'}).addEventListener('click',()=>{notice.hide();this.openRepair(names.length===1?regions[0].region.notePath:undefined);});
+  }),15000);
+ }
+ /** The status bar says what the owner did not look at yet. */
+ private showSigns(next:Partial<{broken:number;pictures:number}>){
+  Object.assign(this.signs,next);const {broken,pictures}=this.signs;
+  this.sign.toggle(broken+pictures>0);this.sign.setText([broken?`${counted(broken,'region')} to repair`:'',pictures?`${counted(pictures,'picture')} to check`:''].filter(Boolean).join(' · '));
+ }
+ /** The owner has the list on the screen. */
+ listSeen(){this.watch.looked();this.pictures?.looked();this.showSigns({pictures:0});}
+ /** A file holds another picture. What shows it on the screen still shows the old one. */
+ private pictureWritten(path:string){
+  for(const {notePath} of this.store.regionsForImage(path))for(const draw of this.crops.get(notePath)??[])draw();
+  for(const editor of this.editors())if(editor.imagePath===path)this.run(()=>editor.reload());
+ }
+ pictureWord(notePath:string){return this.pictures?.wordOn(notePath);}
  /** Opens the list of regions to repair, at one note's card when a path is given. */
  openRepair(notePath?:string){this.run(async()=>{
   const leaf=this.app.workspace.getLeavesOfType(REPAIR_VIEW)[0]??this.app.workspace.getLeaf('tab');
@@ -144,24 +203,32 @@ export default class ImageAnnotationPlugin extends Plugin implements CropHost {
  private editors(){return this.app.workspace.getLeavesOfType(EDITOR_VIEW).map(leaf=>leaf.view).filter((view):view is ImageEditorView=>view instanceof ImageEditorView);}
  /** Redraws the crops of one region note, or of all when no path is given, the open editors, and the index. */
  regionsChanged(path?:string){
+  this.redraw(path);this.watch.changed();this.pictures?.changed();this.indexChanged();
+ }
+ private redraw(path?:string){
   for(const [notePath,draws] of this.crops)if(!path||notePath===path)for(const draw of draws)draw();
   for(const editor of this.editors())editor.refresh();
-  this.redrawList();this.watch.changed();this.indexChanged();
+  this.redrawList();
  }
  private redrawList(){for(const {view} of this.app.workspace.getLeavesOfType(REPAIR_VIEW))if(view instanceof RepairView)view.refresh();}
  private indexChanged(){window.clearTimeout(this.indexTimer);this.indexTimer=window.setTimeout(()=>this.run(()=>this.writeIndex()),500);}
+ /** What an index says. The last one is not parsed twice: this device wrote it, or heard of it. A large one takes long. */
+ private known(text:string){return this.index?.text===text?this.index:this.index={text,answers:answersIn(text),isOld:isOldIndex(text)};}
  /** `index.json` is a cache for Image Graph. The region notes are the record; this file only mirrors them. */
  private async writeIndex(){
-  const text=this.store.indexText();
-  const file=this.app.vault.getAbstractFileByPath(INDEX_PATH);
+  const file=this.app.vault.getAbstractFileByPath(INDEX_PATH),current=file instanceof TFile?await this.app.vault.read(file):undefined;
+  const isNews=current!==undefined&&this.index?.text!==current,last=current===undefined?undefined:this.known(current);
+  // To parse one index and to make the next are two pieces of work, with a rest between them.
+  if(isNews)await new Promise(done=>window.setTimeout(done));
+  // Off keeps nothing of this feature, also not the answers.
+  const held=this.settings.watchPictures?last?.answers??{}:{},answers=this.pictures?.answersFor(held)??held,text=this.store.indexText(answers);
   if(!(file instanceof TFile)){
    if(!this.store.allRegions().length)return;
    await ensureFolder(this.app,ROOT);await this.app.vault.create(INDEX_PATH,text);return;
   }
-  const current=await this.app.vault.read(file);
   if(current===text)return;
-  if(isOldIndex(current)&&!this.app.vault.getAbstractFileByPath(OLD_INDEX))await this.app.vault.copy(file,OLD_INDEX);
-  await this.app.vault.modify(file,text);
+  if(last!.isOld&&!this.app.vault.getAbstractFileByPath(OLD_INDEX))await this.app.vault.copy(file,OLD_INDEX);
+  this.index={text,answers,isOld:false};await this.app.vault.modify(file,text);
  }
  /** The selected row reads the note's text and backlinks; redraw it soon after any note changes. */
  detailsChanged(){

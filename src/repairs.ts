@@ -1,11 +1,12 @@
 import type { App, TFile } from 'obsidian';
 import type { BrokenRegion, Fault, Geometry } from './types';
+import type { PictureChange } from './pictures';
 import { isFile, Refused, type RegionStore } from './store';
 import { normalizePolygon, normalizeRect } from './geometry';
 import { isImage } from './image-paths';
-import { formatShape, linkTarget, linkTo, P, parseShape, titleOf } from './region-note';
+import { formatShape, linkTarget, linkTo, P, parseShape, propertyText, titleOf } from './region-note';
 import { swapLines } from './note-properties';
-import { propertyRepairs, setProperty, type Lines } from './property-repairs';
+import { propertiesIn, propertyRepairs, setProperty, type Lines } from './property-repairs';
 
 /** One way to repair every region on a card. Nothing is written until the owner takes it. */
 export interface Proposal {
@@ -21,10 +22,12 @@ export interface Proposal {
   /** It is certain, so it can be taken together with others. A likely one is not: the owner looks at it first. */
   isSure: boolean;
   /** Reads the note at the moment of writing and names the lines to change, or refuses. `show` gives a hidden note a new name. */
-  edit: ((region: BrokenRegion) => (text: string) => Lines) | 'show';
+  edit: ((region: BrokenRegion) => (text: string) => Lines) | 'show' | 'leave';
+  /** For the answer about a picture that changed: the button, and what the card says after it. */
+  about?: { button: string; done: string; /** Refuses when the text of its note is not what the list showed. */ check(region: BrokenRegion): (text: string) => void };
 }
 /** Regions with one cause, repaired by one act. */
-export interface Card { key: string; fault: Fault; title: string; reason: string; regions: BrokenRegion[]; imagePath?: string }
+export interface Card { key: string; fault: Fault; title: string; reason: string; regions: BrokenRegion[]; imagePath?: string; change?: PictureChange }
 
 const nameOf = (path: string) => path.slice(path.lastIndexOf('/') + 1);
 const alike = (path: string) => nameOf(path).normalize('NFC').toLowerCase();
@@ -50,12 +53,14 @@ export function shapesNear(text: string): Array<{ shape: string; why: string }> 
   return [];
 }
 
+const the = (count: number, one = 'region') => (count === 1 ? `the ${one}` : `${count} ${one}s`);
+
 /** What is broken now, sorted into cards, with the repairs to propose for each. It reads the vault's lists once, and no note until a card asks. */
 export class RepairPlan {
   readonly cards: Card[] = [];
   private files?: { byName: Map<string, TFile[]>; byStem: Map<string, TFile[]>; bySize: Map<number, TFile[]>; uses: Map<string, number> };
 
-  constructor(private readonly app: App, private readonly store: RegionStore) {
+  constructor(private readonly app: App, private readonly store: RegionStore, changes: PictureChange[] = []) {
     const byKey = new Map<string, Card>();
     for (const region of store.brokenRegions()) {
       const card = this.cardFor(region), held = byKey.get(card.key);
@@ -68,6 +73,35 @@ export class RepairPlan {
     }
     // The image that most regions wait for comes first.
     this.cards.sort((a, b) => b.regions.length - a.regions.length);
+    this.cards.push(...changes.map((change) => this.pictureCard(change)));
+  }
+
+  private pictureCard(change: PictureChange): Card {
+    const { path, from, was, now, isOpen } = change, size = ({ width, height }: { width: number; height: number }) => `${width} × ${height} pixels`;
+    const regions = change.regions.map((one): BrokenRegion => ({ id: one.region.id, notePath: one.region.notePath, fault: 'picture', problem: '', found: one.shape, imagePath: path, geometry: one.region.geometry }));
+    const one = regions.length === 1, sizes = was.width ? (size(was) === size(now) ? ` Its size is the same, ${size(now)}.` : ` It was ${size(was)}. Now it is ${size(now)}.`) : '';
+    return { key: `picture:${path}:${was.hash}:${from ?? ''}`, fault: 'picture', title: from ? `“${nameOf(path)}” is another picture` : `“${nameOf(path)}” changed`, reason: `${from ? `The ${one ? 'link of 1 region' : `links of ${regions.length} regions`} led to “${nameOf(from)}” before.` : `The file holds another picture than the one that ${the(regions.length)} on it ${one ? 'was' : 'were'} on.`}${sizes} ${isOpen ? 'It changed again since the plugin last read it. Wait until the plugin reads it.' : `The plugin cannot tell if ${regions.length === 1 ? 'the region is' : 'the regions are'} still on the same part.`}`, regions, imagePath: path, change };
+  }
+
+  /** What the owner can answer. The plugin offers no new place: on a page that repeats, a wrong one looks right. */
+  private pictureProposals({ change, regions }: Card): Proposal[] {
+    if (!change || change.isOpen) return [];
+    const { path: image } = change, count = regions.length;
+    // From the text itself: Obsidian can be a moment late, and an answer about this picture says nothing of another one.
+    const check = (region: BrokenRegion) => (text: string): void => {
+      const held = propertiesIn(text);
+      if (!held) throw new Refused('its properties cannot be read now');
+      if (this.app.metadataCache.getFirstLinkpathDest(linkTarget(propertyText(held[P.image])), region.notePath)?.path !== image) throw new Refused('its image was changed somewhere else');
+      // The same shape can be written in another way, such as “0.10”.
+      let shape: string | undefined;
+      try { shape = formatShape(parseShape(propertyText(held[P.shape]))); } catch { /* It is no shape now. */ }
+      if (shape !== region.found) throw new Refused('its shape was changed somewhere else');
+    };
+    return [{
+      image, outlines: regions.slice(0, 200).flatMap(({ geometry }) => geometry ?? []), isSure: false, action: 'leave', edit: 'leave',
+      why: `The outlines show where ${count === 1 ? 'the region is' : 'the regions are'} on the new picture. Look if they fit.`,
+      about: { button: `Leave ${the(count)} as ${count === 1 ? 'it is' : 'they are'}`, check, done: `Left ${the(count)} as ${count === 1 ? 'it was' : 'they were'}.` },
+    }];
   }
 
   private cardFor(region: BrokenRegion): Card {
@@ -81,6 +115,7 @@ export class RepairPlan {
   async proposals(card: Card): Promise<Proposal[]> {
     const [region] = card.regions;
     if (card.fault === 'image') return this.imageProposals(card);
+    if (card.fault === 'picture') return this.pictureProposals(card);
     if (card.fault === 'link') return this.writable(region, this.linkProposals(card));
     if (card.fault === 'shape') return this.writable(region, this.shapeProposals(region));
     if (card.fault === 'properties') return this.propertyProposals(region);
@@ -92,7 +127,7 @@ export class RepairPlan {
     const file = this.app.vault.getAbstractFileByPath(region.notePath);
     if (!isFile(file)) return [];
     const text = await this.app.vault.cachedRead(file);
-    return proposals.filter(({ edit }) => { try { return edit === 'show' || edit(region)(text); } catch { return false; } });
+    return proposals.filter(({ edit }) => { try { return typeof edit === 'string' || edit(region)(text); } catch { return false; } });
   }
 
   /** The cards whose repair is certain, with it. Never one that takes another image: the same name and size do not prove the same picture. Reads no note. */

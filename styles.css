@@ -124,7 +124,8 @@
 /* What the list or a crop cannot show, and the way to its repair. */
 .region-editor__notice { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 8px; font-size: var(--font-ui-small); color: var(--text-muted); }
 .region-crop-repair { margin-top: 6px; }
-.is-mobile .region-editor__notice button, .is-mobile .region-crop-repair { min-height: 44px; }
+.region-crop-changed { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 0 0 var(--size-4-3); font-size: var(--font-ui-small); color: var(--text-muted); }
+.is-mobile .region-editor__notice button, .is-mobile .region-crop-repair, .is-mobile .region-crop-changed button { min-height: 44px; }
 .ia-notice-button { margin-top: 8px; }
 
 /* The list of regions to repair. */
@@ -136,6 +137,8 @@
 .ia-repair__bar [aria-disabled="true"] { opacity: .4; cursor: default; }
 .ia-repair__status { flex-basis: 100%; min-height: 1.5em; font-size: var(--font-ui-small); color: var(--text-muted); }
 .ia-repair__list { display: flex; flex-direction: column; gap: 12px; margin-bottom: 12px; }
+.ia-repair__blind { margin-bottom: 12px; font-size: var(--font-ui-small); color: var(--text-muted); overflow-wrap: anywhere; }
+.ia-repair__blind :is(p, ul) { margin: 0; }
 .ia-repair__card { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: var(--size-4-4); border: 1px solid var(--background-modifier-border); border-radius: var(--radius-m); scroll-margin-top: 72px; }
 .ia-repair__card:focus { outline: none; }
 .ia-repair__card:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 2px; }

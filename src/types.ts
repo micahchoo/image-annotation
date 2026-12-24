@@ -22,9 +22,10 @@ export interface RestoredNote { note: KeptNote; region?: Region; followed: numbe
  * - `shape`: the shape is not one inside the image;
  * - `id`: there is no region_id;
  * - `properties`: the properties cannot be read at all;
- * - `hidden`: the note's name starts with a dot, so Obsidian does not show it.
+ * - `hidden`: the note's name starts with a dot, so Obsidian does not show it;
+ * - `picture`: it is shown, but its file holds another picture now, and it can be on the wrong part.
  */
-export type Fault = 'image' | 'link' | 'shape' | 'id' | 'properties' | 'hidden';
+export type Fault = 'image' | 'link' | 'shape' | 'id' | 'properties' | 'hidden' | 'picture';
 /** A region note that cannot be read as a region, and why. It is shown, never guessed at. */
 export interface BrokenRegion {
  /** Its region_id. Made from its path when it has none, or when it cannot be read. */
@@ -45,10 +46,14 @@ export interface BrokenRegion {
 /** What a region note held when it could last be read. It is what a repair proposes from. */
 export interface LastKnown { id: string; image: string; geometry: Geometry; /** The link that led to the image, as the note held it. */ link?: string }
 /** One or more whole lines of a note's properties, as they were and as they are now, with the line ends of the file. */
-export interface LineChange { file: TFile; id: string; before: string; after: string; /** What was known of the note before, so that an undo brings the question back too. */ last?: LastKnown }
+export interface LineChange { file: TFile; id: string; before: string; after: string; /** What was known of the note before, so that an undo brings the question back too. */ last?: LastKnown; /** The regions were led to another image: that they are right on the picture in it. */ answer?: Answer }
 /** A hidden note given a name that Obsidian shows. */
 export interface NoteMove { from: string; to: string }
-export type NoteChange = LineChange | NoteMove;
+/** What the owner said about a picture that changed: that the shapes are right on it. Taken back and said again with the change it came with. */
+export interface Answer { undo(): void; redo(): void }
+/** An answer that changed no note. */
+export interface AnswerOnly { answer: Answer }
+export type NoteChange = LineChange | NoteMove | AnswerOnly;
 /**
  * Every image path the regions use, frozen, from the store. Media cleanup may
  * hold one across a whole operation and read it once: the store hands over a
@@ -72,6 +77,8 @@ export interface RegionEditorOptions {
  onCreate(geometry: Geometry, title: string): Promise<Region>;
  onOpenNote(region: Region): void;
  onUpdate?(region: Region, geometry: Geometry, title: string): Promise<Region>;
+ /** A shape is begun, or changed, on the picture that is on the screen now. It can be saved much later. */
+ onBegin?(): void;
  /** Deletes, after a question when it cannot be undone later. Returns what to tell the owner, or undefined when the owner cancelled. */
  onDelete?(region: Region): Promise<string | undefined>;
  /** The changes made in this editor. Without it there is no undo. */
@@ -99,8 +106,8 @@ export interface RegionEditorHandle {
  select(id: string): void;
  /** Takes the regions as the plugin now reads them, after a change made outside the editor. */
  setRegions(regions: Region[]): void;
- /** The image was renamed or moved, and is now at this address. */
- setImage(url: string, path: string): void;
+ /** The image was renamed or moved, and is now at this address. With `size` the file was written again. */
+ setImage(url: string, path: string, size?: { width: number; height: number }): void;
  /** Discards a drawing in progress. False when there was nothing to discard. */
  cancel(): boolean;
  /** Does what a key means in the editor. True when it is the editor's key, so nothing else may act on it. */

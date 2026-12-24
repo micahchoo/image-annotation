@@ -9,6 +9,8 @@ export interface CropHost {
   imageSize(url: string): Promise<{ width: number; height: number }>;
   openRegion(id: string): void;
   openRepair(notePath: string): void;
+  /** What to say when the image holds another picture than the one the region was on. */
+  pictureWord(notePath: string): string | undefined;
 }
 
 function message(el: HTMLElement, text: string, cls = 'region-crop-message') {
@@ -34,6 +36,8 @@ export async function renderCrop(host: CropHost, notePath: string, el: HTMLEleme
   const url = host.resourceUrl(region.source.path);
   if (!url) { broken(host, notePath, el, `The image “${region.source.path}” is not in this vault.`); return; }
   const size = await host.imageSize(url);
+  // Another picture was put in the file while this one was opened.
+  if (host.resourceUrl(region.source.path) !== url) return renderCrop(host, notePath, el);
   const box = cropBox(region.geometry, size.width, size.height);
 
   const figure = createEl('figure', { cls: 'region-crop' });
@@ -50,4 +54,9 @@ export async function renderCrop(host: CropHost, notePath: string, el: HTMLEleme
   setIcon(open, 'scan'); setTooltip(open, 'Open in editor');
   open.addEventListener('click', (event) => { event.preventDefault(); event.stopPropagation(); host.openRegion(region.id); });
   el.replaceChildren(figure);
+  const word = host.pictureWord(notePath);
+  if (!word) return;
+  const said = el.createDiv({ cls: 'region-crop-changed' });
+  said.createSpan({ text: word });
+  said.createEl('button', { text: 'Look…' }).addEventListener('click', (event) => { event.preventDefault(); event.stopPropagation(); host.openRepair(notePath); });
 }
