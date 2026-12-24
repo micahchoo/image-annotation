@@ -1,5 +1,6 @@
 import type { BrokenRegion, Geometry, ImageRef, Region } from './types';
 import { geometryIsUsable } from './geometry';
+import { DIGITS } from './pixels';
 import { isImage } from './image-paths';
 import { headOf, lineWith, propertyLine, swapLines } from './note-properties';
 
@@ -7,15 +8,15 @@ import { headOf, lineWith, propertyLine, swapLines } from './note-properties';
 export const CROP_LANGUAGE = 'image-region';
 export const P = { id: 'region_id', image: 'image', source: 'source', url: 'source_url', shape: 'shape' } as const;
 
-const number = (value: number) => String(Number(value.toFixed(4)));
 
-/** `rect x y width height` or `polygon x,y x,y …`, in fractions of the image, to four decimals. */
-export function formatShape(geometry: Geometry): string {
+/** `rect x y width height` or `polygon x,y x,y …`, in fractions of the image, to four decimals, or to more where the shape needs them. */
+export function formatShape(geometry: Geometry, digits = geometry.digits ?? DIGITS): string {
+  const number = (value: number) => String(Number(value.toFixed(digits)));
   if (geometry.type === 'polygon') return `polygon ${geometry.points.map((p) => `${number(p.x)},${number(p.y)}`).join(' ')}`;
-  const x = Number(geometry.x.toFixed(4)), y = Number(geometry.y.toFixed(4));
+  const x = Number(geometry.x.toFixed(digits)), y = Number(geometry.y.toFixed(digits));
   // Rounding both ends up could push the far edge past the image; take the difference from the edge.
-  const width = Math.min(Number(geometry.width.toFixed(4)), Number((1 - x).toFixed(4)));
-  const height = Math.min(Number(geometry.height.toFixed(4)), Number((1 - y).toFixed(4)));
+  const width = Math.min(Number(geometry.width.toFixed(digits)), Number((1 - x).toFixed(digits)));
+  const height = Math.min(Number(geometry.height.toFixed(digits)), Number((1 - y).toFixed(digits)));
   return `rect ${number(x)} ${number(y)} ${number(width)} ${number(height)}`;
 }
 
@@ -36,7 +37,10 @@ export function parseShape(text: unknown): Geometry {
     geometry = { type: 'polygon', points };
   } else throw fail();
   if (!geometryIsUsable(geometry)) throw fail();
-  return geometry;
+  // Every shape in the vault is read at the start, and few have more decimals.
+  if (!/\.\d{5}/.test(text)) return geometry;
+  const digits = Math.min(6, Math.max(...rest.flatMap((part) => part.split(',')).map((part) => part.split('.')[1]?.length ?? 0)));
+  return { ...geometry, digits };
 }
 
 /** A property's text. A link without quotation marks is a list in a list to YAML; it is read as the link it was meant to be. */

@@ -1,6 +1,6 @@
 {
   "name": "image-annotation",
-  "version": "0.6.1",
+  "version": "0.7.0",
   "private": true,
   "description": "Mark image regions, add captions, and attach them to notes.",
   "scripts": {

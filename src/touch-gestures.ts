@@ -30,9 +30,9 @@ export interface TouchArea {
  * Tells one-finger strokes from two-finger pinches on `surface`, and keeps both from the mouse
  * listeners under it. A second finger always ends the stroke of the first, and that finger starts
  * nothing more until it is lifted. A pen outranks the hand that rests beside it.
- * Returns how to end the current stroke, and how to stop listening.
+ * Returns how to end the current stroke, how to forget all fingers when the surface goes to another window, and how to stop listening.
  */
-export function listenForTouch({ root, surface, ignores }: TouchArea, handlers: TouchHandlers): { cancel(): boolean; destroy(): void } {
+export function listenForTouch({ root, surface, ignores }: TouchArea, handlers: TouchHandlers): { cancel(): boolean; forget(): void; destroy(): void } {
   const fingers = new Map<number, Point>();
   let stroke: number | undefined;
   let pen: number | undefined;
@@ -111,5 +111,7 @@ export function listenForTouch({ root, surface, ignores }: TouchArea, handlers: 
   for (const type of ['touchmove', 'touchend'] as const) {
     surface.addEventListener(type, (event) => { if (event.cancelable && !ignores(event.target as Element)) event.preventDefault(); }, { passive: false, signal: abort.signal });
   }
-  return { cancel, destroy: () => abort.abort() };
+  // Where the fingers go up now, nobody here is told.
+  const forget = () => { cancel(); fingers.clear(); touching.clear(); hand.clear(); pen = spread = handTouch = undefined; };
+  return { cancel, forget, destroy: () => abort.abort() };
 }

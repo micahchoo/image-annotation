@@ -1,3 +1,39 @@
+# 0.7.0
+
+Draw and reshape regions from the keyboard, to the pixel. Tested on the desktop and in phone emulation, on Obsidian 1.16.2. Not tested with a real screen reader.
+
+- You can now do all of the work in the image editor without a mouse: open an image, draw a rectangle or a polygon, name it, find a region, move it, change its corners or points, delete it, and take that back.
+- With a drawing tool, the arrow keys move a crosshair, Space places a corner or a point, and Enter finishes a polygon.
+- With a region selected, the arrow keys move it. **C** holds one corner or point after the other, and the arrow keys then move only that. A corner that you dragged with the mouse is held too, so you can put it on the exact pixel with the arrow keys.
+- An arrow key goes one pixel of the image. Shift and an arrow key go a longer step. The line above the image shows the place, the size and both steps in pixels, also while you drag with the mouse.
+- **N**, or **Set position and size…** in a region's menu, opens a field with the shape as numbers. You can read, copy and change them. With a drawing tool, it makes a new region from numbers.
+- **S**, or **Draw same shape again** in the menu, gives you a copy of the shape. Bring it to its place with the arrow keys, a click or a drag.
+- A key that you hold is one change: the note is written once, after you release the key, and one undo takes all of it back. Single presses of the arrow keys are one undo too, until you wait for a second or do something else.
+- Many small steps no longer push a deleted region out of the undo.
+- If a region gets another name while you redraw it, the name field offers the new name. Before, it offered the old one, and Enter brought that back.
+- If a region gets another shape or name from a sync while you draw it again, or type its numbers or its name, the editor shows both and asks which one stands. Enter does not write over the newer one. During a drag or while you hold an arrow key, it asks nothing: your shape replaces the newer one, and Ctrl+Z brings the newer one back.
+- **?**, or **All keys** below the image, shows a table of the keys.
+- The editor keeps a shape that you began and numbers that you typed when you close the tab or when Obsidian ends, and also a name when Obsidian ends. They come back when you annotate that image again on this device. A name that came back is saved only when you press Enter in its field. Press Esc to discard what came back.
+- When you zoom with **+** or **−**, the region or crosshair that you work on stays in view.
+- The part of the editor that has the focus shows a ring. The focus stays in the editor after each change and when you come back to its tab. The image is one stop of the Tab key, and the list of regions is another. In the list, the arrow keys go from region to region.
+- A screen reader gets a name for the image and one message for each change, with the place in pixels.
+- Changed: with a region selected in a zoomed image, the arrow keys move the region. Before, they scrolled the image. With no region selected, they still do. A hotkey of your own on one of the new keys keeps working in the editor.
+- Fixed: after **Redraw shape**, a sync or a rename before your first corner took the drawing tool away, and your drag then moved the region.
+- Fixed: an open list of broken or changed pictures kept old words, and an old name of a picture, until you opened it again.
+- Fixed: in that open list, a changed picture that was written again with the same bytes said “Wait” until you opened the list again.
+- An open list now waits two seconds before it says that a note is broken. A slow sync writes half of a note first, and that is no fault.
+
+Limits:
+
+- The keys work as soon as the image has the focus. If you type a text there that you meant for a note, such as "some words here", its letters choose tools, a space places corners, and Enter can make a region. Esc or Ctrl+Z takes it back.
+- In a very narrow tab with large text, the line above the image has no room for the steps in pixels.
+- If you close the tab while you type a new name in the list, the name is saved, as before.
+- If a dialog or the command palette opens while you type a new name in the list, the name is saved and the focus is lost when the dialog closes, as before. Select the image or press Tab to go on.
+- A device keeps the last 100 things that you began and did not save. When there are more, the oldest ends, and a notice says so. If the computer stops suddenly, the last seconds can be missing.
+- If you took back points of a polygon with Ctrl+Z and Obsidian then stops suddenly, those points can come back.
+
+Region notes keep their format. On an image with a side of 5,000 pixels or more, a shape made with keys or numbers has five or six decimals and not four, because four cannot name each pixel there. Version 0.6.0 reads these notes too.
+
 # 0.6.1
 
 Repairs of faults in 0.6.0. Update if you sync your vault. Tested on the desktop and in phone emulation, on Obsidian 1.16.2.

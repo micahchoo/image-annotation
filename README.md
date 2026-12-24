@@ -9,6 +9,7 @@ Mark part of an image. The part becomes a note you can write in and embed anywhe
 - Embed a region in any note with `![[Eyes]]`. The embed shows the crop and your text.
 - See where a region is used, through Obsidian's backlinks.
 - Duplicate a region to say something different about the same part of an image.
+- Draw and change a region with a mouse, a finger, a pen, or keys alone, to the exact pixel.
 - Rename, reshape, or delete a region, and undo it. When you rename a region, links to it follow.
 
 Images can come from your vault, or from web images in a note.
@@ -30,6 +31,19 @@ the embed goes at its end. You can also drag the region into a note, or type `![
 For an irregular outline, press P or select the polygon tool.
 Click points around the detail. To finish, click the first point, double-click, or press Enter.
 
+## Use the keyboard
+
+1. Run **Image Annotation: Annotate an image** and choose the image.
+2. Press R for a rectangle. Move the crosshair with the arrow keys. Shift makes the step longer.
+3. Press Space at one corner, then at the opposite corner.
+4. Type a name for the region and press Enter.
+
+To change the region, press the arrow keys. They move it by one pixel of the image. Press C to hold a corner, and they move that corner.
+Press N to type the position and size in pixels, and S to draw the same shape again.
+Press **?** to see all keys. The [guide](docs/guide.md#draw-and-change-regions-with-keys) explains them.
+
+If you close the tab before a shape has a name, the shape comes back when you annotate that image again on this device.
+
 ## Use a phone or tablet
 
 1. Press and hold an image in a note, then select **Annotate image**.
@@ -44,7 +58,7 @@ A pen draws as a finger does.
 
 Run **Image Annotation: Browse image regions** to find a region, or select the button on its crop.
 
-- To change the shape, drag the region or its handles. The change saves when you release the pointer.
+- To change the shape, drag the region or its handles, or press the arrow keys. When you release the pointer or the key, the editor writes the change to the note.
 - To rename, double-click the name in the list or press F2.
 - For more, right-click the region: Duplicate, Redraw shape, Open source note, or Delete region.
 

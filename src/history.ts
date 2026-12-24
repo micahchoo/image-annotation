@@ -3,7 +3,7 @@ import { Refused, type RegionStore } from './store';
 import { isTranslation } from './geometry';
 import type { RegionRef } from './same-region';
 
-/** Steps kept. A step is small, but a deleted note is held whole. */
+/** Steps kept, and as many deletes beside them: small changes never push out a note that was deleted. */
 export const STEPS = 100;
 
 /** One change, with what is needed to take it back, and to check first that it still stands. */
@@ -26,6 +26,8 @@ const titleOf = (step: Exclude<Step, { kind: 'repaired' }>) => (step.kind === 'c
 export class RegionHistory implements EditorHistory {
   private done: Step[] = [];
   private undone: Step[] = [];
+  /** The last step, while it can still grow: the movement it belongs to, and the shape at its beginning. */
+  private moving?: { step: Step; movement: object; from: Geometry };
   /** The step under way. A second list that asks for the same meanwhile gets the same answer. */
   private going?: { way: 'undo' | 'redo'; step: Promise<HistoryStep | undefined> };
 
@@ -40,7 +42,8 @@ export class RegionHistory implements EditorHistory {
     return this.made('copy', await this.store.duplicate(region));
   }
 
-  async update(region: Region, geometry: Geometry, title: string): Promise<Region> {
+  /** Saves with the same `movement`, and nothing else between them, become one step. */
+  async update(region: Region, geometry: Geometry, title: string, movement?: object): Promise<Region> {
     let updated = region, name: Swap | undefined, shape: Swap | undefined;
     try {
       if (title !== region.title) {
@@ -54,8 +57,15 @@ export class RegionHistory implements EditorHistory {
       }
     } finally {
       // Also when the shape failed after the name was written: that name can be taken back.
-      const what = !shape ? 'new name of' : name ? 'redraw of' : isTranslation(region.geometry, geometry) ? 'move of' : 'new shape of';
-      if (name || shape) this.record({ kind: 'changed', what, ref: refOf(updated), title: updated.title, name, shape });
+      const { moving } = this, last = this.done.at(-1), grows = moving && movement === moving.movement && last === moving.step && last?.kind === 'changed' && last.ref.notePath === region.notePath && !name && !!shape && last.shape?.after === shape.before ? last : undefined;
+      const from = grows ? moving!.from : region.geometry;
+      if (grows) { shape = { before: grows.shape!.before, after: shape!.after }; this.done.pop(); }
+      const what = !shape ? 'new name of' : name ? 'redraw of' : isTranslation(from, geometry) ? 'move of' : 'new shape of';
+      // A movement that ends where it began is nothing to take back.
+      if (name || (shape && shape.before !== shape.after)) {
+        const step: Step = { kind: 'changed', what, ref: refOf(updated), title: updated.title, name, shape };
+        this.record(step); this.moving = movement && { step, movement, from };
+      }
     }
     return updated;
   }
@@ -160,7 +170,8 @@ export class RegionHistory implements EditorHistory {
   }
   private record(step: Step) {
     this.done.push(step); this.undone = [];
-    if (this.done.length > STEPS) this.done.shift();
+    const isDelete = (one: Step) => one.kind === 'deleted', alike = this.done.filter((one) => isDelete(one) === isDelete(step));
+    if (alike.length > STEPS) this.done.splice(this.done.indexOf(alike[0]), 1);
   }
   private describe(step: Step) {
     if (step.kind === 'repaired') return step.what(step.changes.length);

@@ -1,7 +1,7 @@
 import type { App } from 'obsidian';
 
 /** `claims` holds what the owner said and what is not settled yet, so that an end of Obsidian does not lose it. */
-export type ShelfName = 'images' | 'regions' | 'copies' | 'claims';
+export type ShelfName = 'images' | 'regions' | 'copies' | 'claims' | 'drafts';
 /** Where a device keeps what it remembers of pictures. Records are plain objects, found by a key. */
 export interface Shelf {
   all<T>(name: ShelfName): Promise<T[]>;
@@ -24,7 +24,8 @@ const NAMES: ShelfName[] = ['images', 'regions', 'copies', 'claims'];
 export class DeviceShelf implements Shelf {
   private opened?: Promise<IDBDatabase>;
   private isClosed = false;
-  constructor(private readonly app: App) {}
+  /** `kind` names a second database, for what must stay when the owner lets the plugin forget the pictures. */
+  constructor(private readonly app: App, private readonly kind = '', private readonly names = NAMES) {}
 
   async all<T>(name: ShelfName): Promise<T[]> { return this.ask(name, 'readonly', (store) => store.getAll() as IDBRequest<T[]>); }
   async keys(name: ShelfName): Promise<string[]> { return (await this.ask(name, 'readonly', (store) => store.getAllKeys())).map(String); }
@@ -40,12 +41,12 @@ export class DeviceShelf implements Shelf {
   }
 
   // Obsidian keeps what it stores for one vault under this id, but does not declare it.
-  private name(): string { return `image-annotation-${(this.app as unknown as { appId?: string }).appId ?? this.app.vault.getName()}`; }
+  private name(): string { return `image-annotation-${this.kind}${(this.app as unknown as { appId?: string }).appId ?? this.app.vault.getName()}`; }
   private open(): Promise<IDBDatabase> {
     if (this.isClosed) return Promise.reject(new Error('The memory of pictures is closed.'));
     return this.opened ??= new Promise((resolve, reject) => {
       const asked = window.indexedDB.open(this.name(), 2);
-      asked.onupgradeneeded = () => { for (const name of NAMES) if (!asked.result.objectStoreNames.contains(name)) asked.result.createObjectStore(name); };
+      asked.onupgradeneeded = () => { for (const name of this.names) if (!asked.result.objectStoreNames.contains(name)) asked.result.createObjectStore(name); };
       asked.onsuccess = () => { asked.result.onclose = () => { this.opened = undefined; }; resolve(asked.result); };
       asked.onerror = () => { this.opened = undefined; reject(failure(asked)); };
     });
@@ -60,4 +61,4 @@ export class DeviceShelf implements Shelf {
     return new Promise((resolve, reject) => { const asked = act(store); asked.onsuccess = () => resolve(asked.result); asked.onerror = () => reject(failure(asked)); });
   }
 }
-const failure = (asked: IDBRequest) => new Error(`This device could not keep what a picture looks like. ${asked.error?.message ?? ''}`.trim());
+const failure = (asked: IDBRequest) => new Error(`This device could not keep data of the plugin. ${asked.error?.message ?? ''}`.trim());

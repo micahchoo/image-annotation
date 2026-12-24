@@ -179,7 +179,7 @@ describe('the region list', () => {
   it('offers the region’s actions on right-click, with delete last', () => {
     mount([region('a', 'Eyes')], { onOpenArticle: vi.fn() });
     items()[0].dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
-    expect(menus.at(-1)!.titles).toEqual(['Rename', 'Duplicate', 'Open region note', 'Insert in note…', 'Redraw shape', 'Open source note', 'Delete region']);
+    expect(menus.at(-1)!.titles).toEqual(['Rename', 'Duplicate', 'Open region note', 'Insert in note…', 'Set position and size…', 'Redraw shape', 'Draw same shape again', 'Open source note', 'Delete region']);
   });
 
   it('offers the same menu on the shape in the image', () => {
@@ -590,7 +590,7 @@ describe('keys belong to the editor', () => {
   it('has the focus after a save, so the next tool key works', async () => {
     const svg = mount(); pointer(svg, 'pointerdown', 10, 20); pointer(svg, 'pointermove', 30, 50); pointer(svg, 'pointerup', 30, 50);
     namer()!.value = 'Eyes'; key(namer()!, 'Enter'); await flush();
-    expect(document.activeElement).toBe(q('.region-editor'));
+    expect(document.activeElement).toBe(q('.region-editor__viewport'));
   });
 
   it('leaves keys with a modifier to Obsidian', () => {
@@ -809,8 +809,8 @@ describe('a redraw after a sync', () => {
     mount([eyes], { renderNotice: (el) => { const repair = document.createElement('button'); repair.textContent = 'Repair…'; el.append(repair); } }); q('.region-editor__notice button').focus();
     handle!.setRegions([eyes, lips]); expect(document.activeElement).toBe(q('.region-editor__notice button'));
   });
-  it('gives the focus to the editor when the region is gone, and takes it from nowhere else', () => {
-    mount([eyes, lips]); handle!.select('a'); handle!.setRegions([lips]); expect(document.activeElement).toBe(q('.region-editor'));
+  it('gives the focus to the image when the region is gone, and takes it from nowhere else', () => {
+    mount([eyes, lips]); handle!.select('a'); handle!.setRegions([lips]); expect(document.activeElement).toBe(q('.region-editor__viewport'));
     const field = document.createElement('input'); host.append(field); field.focus(); handle!.setRegions([lips, eyes]); expect(document.activeElement).toBe(field);
   });
 });

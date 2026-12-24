@@ -1,5 +1,5 @@
 import { App, ButtonComponent, type Editor, MarkdownRenderChild, MarkdownView, Menu, Modal, Notice, Platform, Plugin, TFile, type WorkspaceLeaf } from 'obsidian';
-import type { BrokenRegion, ImageRef, Region } from './types';
+import type { BrokenRegion, Draft, ImageRef, Region } from './types';
 import { INDEX_PATH, ROOT, RegionStore } from './store';
 import { appendEmbed, CROP_LANGUAGE, embedInsertion, linkTarget } from './region-note';
 import { renderCrop, type CropHost } from './crop-block';
@@ -14,6 +14,7 @@ import { REPAIR_VIEW, RepairView } from './repair-view';
 import { counted } from './repairs';
 import { answersIn, Pictures, type Answers, type PictureChange } from './pictures';
 import { DeviceShelf } from './picture-shelf';
+import { Drafts } from './drafts';
 import { followKey, onePress } from './one-press';
 import { OnePressPicker } from './one-press-picker';
 
@@ -35,6 +36,8 @@ export default class ImageAnnotationPlugin extends Plugin implements CropHost {
  /** The repairs made since Obsidian started. It is not the tab's own, so a closed tab does not take the way back with it. */
  repairs!:RegionHistory;
  watch!:BrokenWatch;
+ /** What was begun in an editor and not saved, on this device. */
+ drafts!:Drafts;
  /** What this device knows of the pictures under the regions. Undefined when the owner turned it off. */
  pictures?:Pictures;
  /** On and off, one after the other: what is turned off removes what is kept, and must not remove it from the next. */
@@ -57,9 +60,12 @@ export default class ImageAnnotationPlugin extends Plugin implements CropHost {
  async onload(){
   await this.readSettings();
   this.store=new RegionStore(this.app,()=>this.settings.regionFolder);
+  const drafts=new DeviceShelf(this.app,'drafts-',['drafts']);this.drafts=new Drafts(drafts,gone=>this.tellDropped(gone));this.register(()=>void this.drafts.settled().then(()=>drafts.close()));
   this.repairs=new RegionHistory(this.store,path=>this.linkingNotes(path).length);
-  this.registerDomEvent(window,'keydown',followKey,{capture:true});
-  this.registerEvent(this.app.workspace.on('window-open',(_leaf,win)=>this.registerDomEvent(win,'keydown',followKey,{capture:true})));
+  const follow=(win:Window)=>this.registerDomEvent(win,'keydown',followKey,{capture:true});
+  // Windows that are open already, when the plugin is turned on or updated, are not reported again.
+  const windows=new Set([window]);this.app.workspace.iterateAllLeaves(({view})=>{const win=view.containerEl.ownerDocument.defaultView;if(win)windows.add(win);});windows.forEach(follow);
+  this.registerEvent(this.app.workspace.on('window-open',(_leaf,win)=>follow(win)));
   this.sign=this.addStatusBarItem();onePress(this.sign);this.sign.addClass('mod-clickable');this.sign.hide();this.registerDomEvent(this.sign,'click',()=>this.openRepair());
   this.watch=new BrokenWatch(this.app,this.store,fresh=>this.tellBroken(fresh),unseen=>this.showSigns({broken:unseen}));
   this.registerView(REPAIR_VIEW,leaf=>new RepairView(leaf,this));
@@ -120,8 +126,8 @@ export default class ImageAnnotationPlugin extends Plugin implements CropHost {
     this.pictures?.changed();this.pictureWritten(file.path);
     if(await this.store.imageChanged(file.path)){this.regionsChanged();return;}if(this.store.usesImage(file.path))this.indexChanged();this.redrawList();
    })));
-   this.registerEvent(this.app.vault.on('delete',file=>{if(file instanceof TFile&&isImage(file.path)){this.store.imageRemoved(file);this.imagesChanged(file.path);}if(this.store.noteRemoved(file.path))this.regionsChanged(file.path);}));
-   this.registerEvent(this.app.vault.on('rename',(file,oldPath)=>this.run(async()=>{if(!(file instanceof TFile))return;this.watch.renamed(oldPath,file.path);this.pictures?.renamed(oldPath,file.path);const used=this.store.fileRenamed(oldPath,file.path);if(await this.store.noteRenamed(file,oldPath)||used)this.regionsChanged(used?undefined:file.path);})));
+   this.registerEvent(this.app.vault.on('delete',file=>{if(file instanceof TFile&&isImage(file.path)){this.store.imageRemoved(file);this.imagesChanged(file.path);this.redrawList();}if(this.store.noteRemoved(file.path))this.regionsChanged(file.path);}));
+   this.registerEvent(this.app.vault.on('rename',(file,oldPath)=>this.run(async()=>{if(!(file instanceof TFile))return;this.watch.renamed(oldPath,file.path);this.pictures?.renamed(oldPath,file.path);this.drafts.renamed(oldPath,file.path);if(isImage(oldPath)||isImage(file.path))this.redrawList();const used=this.store.fileRenamed(oldPath,file.path);if(await this.store.noteRenamed(file,oldPath)||used)this.regionsChanged(used?undefined:file.path);})));
    // Each is work of its own, with a rest before it. The disk is slow to list a large folder, so that comes last.
    const rest=()=>new Promise(done=>window.setTimeout(done));
    await rest();await this.watchPictures(known??'');await rest();
@@ -200,7 +206,16 @@ export default class ImageAnnotationPlugin extends Plugin implements CropHost {
   if(notePath)leaf.view.show(notePath);else leaf.view.focusList();
  });}
  /** The regions of a missing image were led to another. A tab that was on the old one goes with them. */
- imageReplaced(oldPath:string,path:string){if(!this.resourceUrl(oldPath))for(const editor of this.editors())editor.follow(oldPath,path);}
+ imageReplaced(oldPath:string,path:string){if(this.resourceUrl(oldPath))return;this.drafts.renamed(oldPath,path);for(const editor of this.editors())editor.follow(oldPath,path);}
+ /**
+  * Whether Obsidian has this key, without a modifier or with Shift, for a command: the owner's own hotkey, or one of
+  * another plugin. Obsidian does not declare its list. When it cannot be read, no key counts as taken.
+  */
+ isHotkey(event:KeyboardEvent){
+  const keys=(this.app as unknown as {hotkeyManager?:{bake?():void;bakedHotkeys?:Array<{modifiers:string|null;key:string|null}>}}).hotkeyManager;keys?.bake?.();
+  const held=event.shiftKey?'Shift':'',names=[event.key.toLowerCase(),event.code.replace(/^Key|^Digit/,'').toLowerCase()];
+  return !!keys?.bakedHotkeys?.some(({modifiers,key})=>modifiers===held&&!!key&&names.includes(key.toLowerCase()));
+ }
  /** Runs an action whose failure the owner sees, and which the caller can do without. */
  async attempt<T>(action:()=>Promise<T>):Promise<T|undefined>{try{return await action();}catch(error){new Notice(`Image Annotation: ${message(error)}`,8000);return undefined;}}
  run(action:()=>Promise<unknown>){void action().catch(e=>new Notice(`Image Annotation: ${message(e)}`,8000));}
@@ -215,6 +230,10 @@ export default class ImageAnnotationPlugin extends Plugin implements CropHost {
   this.redrawList();
  }
  private redrawList(){for(const {view} of this.app.workspace.getLeavesOfType(REPAIR_VIEW))if(view instanceof RepairView)view.refresh();}
+ private tellDropped(gone:ReadonlyArray<{path:string;draft:Draft}>){
+  const what=gone.map(({path,draft:{name,rename}})=>`${name??rename?.name?`“${name??rename?.name}” on `:''}“${nameOf(path)}”`).join(', ');
+  new Notice(`This device keeps the last 100 things that you began and did not save. The oldest ended now: ${what}.`,10000);
+ }
  private indexChanged(){window.clearTimeout(this.indexTimer);this.indexTimer=window.setTimeout(()=>this.run(()=>this.writeIndex()),500);}
  /** What an index says. The last one is not parsed twice: this device wrote it, or heard of it. A large one takes long. */
  private known(text:string){return this.index?.text===text?this.index:this.index={text,answers:answersIn(text),isOld:isOldIndex(text)};}
@@ -237,7 +256,7 @@ export default class ImageAnnotationPlugin extends Plugin implements CropHost {
  /** The selected row reads the note's text and backlinks; redraw it soon after any note changes. */
  detailsChanged(){
   window.clearTimeout(this.detailsTimer);
-  this.detailsTimer=window.setTimeout(()=>{for(const editor of this.editors())editor.refreshDetails();},200);
+  this.detailsTimer=window.setTimeout(()=>{for(const editor of this.editors())editor.refreshDetails();this.redrawList();},200);
  }
  track(modal:Modal){this.modals.add(modal);modal.open();}
  untrack(modal:Modal){this.modals.delete(modal);}

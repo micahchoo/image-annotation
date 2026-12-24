@@ -8,6 +8,7 @@ import { isImage } from './image-paths';
 import { onePress, STEPS_ATTRIBUTE } from './one-press';
 import { OnePressPicker } from './one-press-picker';
 import { excerpt, formatShape, titleOf } from './region-note';
+import { DIGITS } from './pixels';
 import { UNDO_KEYS, wayOf, type Way } from './region-editor';
 
 export const REPAIR_VIEW = 'image-annotation-repair';
@@ -17,6 +18,8 @@ const CARDS = 20, ROWS = 10;
 const UNWATCHED = 10;
 /** Milliseconds in which a pointer does nothing after the list changed: what was under it may be another thing now. */
 const STILL = 500;
+/** Milliseconds that a note must be broken before an open list says so. A slow sync writes half of a note first, and the rest a moment later. */
+const ARRIVING = 2000;
 let named = 0;
 
 class ImagePicker extends OnePressPicker<TFile> {
@@ -27,7 +30,7 @@ class ImagePicker extends OnePressPicker<TFile> {
 }
 
 /** A card on the screen. It keeps its place when it is repaired, so nothing moves under a pointer. */
-interface Face { card: Card; el: HTMLElement; drawn: string; rows: number; isOpen: boolean; chosen?: string; says?: string }
+interface Face { card: Card; el: HTMLElement; drawn: string; rows: number; isOpen: boolean; chosen?: string; says?: string; words: Array<() => void> }
 
 /** The tab that lists the regions that cannot be shown, says why in plain words, and repairs them. */
 export class RepairView extends ItemView {
@@ -37,6 +40,8 @@ export class RepairView extends ItemView {
   private busy = false;
   private movedAt = -STILL;
   private timer: number | undefined;
+  /** The cards of the last drawing, and when a broken note that is not among them was first met. */
+  private known?: Set<string>; private brokenAt: number | undefined;
   private seek: string | undefined;
   /** What a card says that closes now, when an undo or a redo closed it. */
   private says: string | undefined;
@@ -83,7 +88,14 @@ export class RepairView extends ItemView {
   /** Reads what is broken again, soon. Many changes at once are one drawing. */
   refresh() {
     window.clearTimeout(this.timer);
-    this.timer = window.setTimeout(() => { if (this.busy) this.refresh(); else void this.draw(); }, 150);
+    this.timer = window.setTimeout(() => { if (this.busy) this.refresh(); else void this.draw(true); }, 150);
+  }
+
+  /** How long an open list still waits with what is new. Then it says all of it, also what broke since. */
+  private waitFor(cards: Card[]) {
+    const isNew = this.known && !this.seek && cards.some(({ key, fault }) => !this.known!.has(key) && fault !== 'image' && fault !== 'picture');
+    this.brokenAt = isNew ? this.brokenAt ?? performance.now() : undefined;
+    return this.brokenAt === undefined ? 0 : this.brokenAt + ARRIVING - performance.now();
   }
 
   private button(parent: HTMLElement, text: string, act: () => void, cls = '') {
@@ -93,10 +105,12 @@ export class RepairView extends ItemView {
     return el;
   }
 
-  private async draw(): Promise<void> {
+  private async draw(isNews = false): Promise<void> {
     // A tab that Obsidian restores at its start opens before the notes are read. It is drawn again then.
     if (!this.plugin.isReady) { this.summary.setText('Reading the regions…'); this.all.hide(); this.more.hide(); return; }
-    const plan = this.plan = new RepairPlan(this.app, this.plugin.store, this.plugin.pictures?.changes()), byKey = new Map(plan.cards.map((card) => [card.key, card]));
+    const plan = new RepairPlan(this.app, this.plugin.store, this.plugin.pictures?.changes()), byKey = new Map(plan.cards.map((card) => [card.key, card])), wait = isNews ? this.waitFor(plan.cards) : 0;
+    if (wait > 0) { window.clearTimeout(this.timer); this.timer = window.setTimeout(() => this.refresh(), wait); return; }
+    this.plan = plan; this.known = new Set(byKey.keys()); this.brokenAt = undefined;
     const sought = this.seek && plan.cards.find((card) => card.regions.some(({ notePath }) => notePath === this.seek));
     this.seek = undefined;
     if (sought) this.room = Math.max(this.room, plan.cards.indexOf(sought) + 1);
@@ -146,14 +160,15 @@ export class RepairView extends ItemView {
 
   /** Draws a card that is new or not what it was, in its old place when it had one. */
   private async face(card: Card, held?: Face): Promise<void> {
-    const face = held ?? { card, el: this.list.createDiv({ cls: 'ia-repair__card', attr: { tabindex: '-1', role: 'group', 'aria-labelledby': `ia-repair-${++named}` } }), drawn: '', rows: ROWS, isOpen: true };
+    const face = held ?? { card, el: this.list.createDiv({ cls: 'ia-repair__card', attr: { tabindex: '-1', role: 'group', 'aria-labelledby': `ia-repair-${++named}` } }), drawn: '', rows: ROWS, isOpen: true, words: [] };
     this.faces.set(card.key, face);
     const proposals = await this.plugin.attempt(() => this.plan!.proposals(card)) ?? [];
     if (face.chosen && !this.app.vault.getAbstractFileByPath(face.chosen)) face.chosen = undefined;
     if (face.chosen) proposals.unshift(this.plan!.chosen(card, face.chosen));
     const drawn = JSON.stringify([card.regions.map(({ notePath, found }) => [notePath, found]), face.rows, proposals, proposals.map(({ image }) => image && this.plugin.resourceUrl(image))]);
     face.card = card;
-    if (face.isOpen && face.drawn === drawn) return;
+    // What is written in the notes changes in its place: a button must not move because somebody writes.
+    if (face.isOpen && face.drawn === drawn) { for (const read of face.words) read(); return; }
     const { el } = face, had = el.contains(el.ownerDocument.activeElement), focused = had && (el.ownerDocument.activeElement as HTMLElement).dataset.act;
     face.drawn = drawn; face.isOpen = true; face.says = undefined; this.movedAt = performance.now();
     el.empty(); el.removeClass('is-done');
@@ -208,7 +223,7 @@ export class RepairView extends ItemView {
 
   /** The regions of a card by name, each with the start of what is written in it. */
   private rows(face: Face) {
-    const { card, el } = face, list = el.createDiv({ cls: 'ia-repair__rows' });
+    const { card, el } = face, list = el.createDiv({ cls: 'ia-repair__rows' }); face.words = [];
     for (const region of card.regions.slice(0, face.rows)) {
       const row = list.createDiv({ cls: 'ia-repair__row' });
       if (region.fault === 'hidden') row.createSpan({ text: region.notePath });
@@ -217,7 +232,9 @@ export class RepairView extends ItemView {
         open.setAttribute('aria-label', `Open the note “${titleOf(region.notePath)}”`); open.dataset.act = `note ${region.notePath}`;
       }
       const words = row.createDiv({ cls: 'ia-repair__words' });
-      void this.wordsOf(region).then((text) => { words.setText(text || 'Nothing written in it.'); words.toggleClass('is-empty', !text); }, () => undefined);
+      let shown: string | undefined;
+      const read = () => void this.wordsOf(region).then((text) => { if (text === shown) return; shown = text; words.setText(text || 'Nothing written in it.'); words.toggleClass('is-empty', !text); }, () => undefined);
+      face.words.push(read); read();
     }
     const left = card.regions.length - face.rows;
     if (left > 0) this.button(el, `Show ${Math.min(50, left)} more of ${left} regions`, () => { face.rows += 50; void this.draw(); }).dataset.act = 'rows';
@@ -273,7 +290,7 @@ export class RepairView extends ItemView {
         if (edit === 'leave') { about!.check(region)(await store.textNow(file)); return { answer: pictures!.answer(region, change!.path, region.found!, change!.now.hash) }; }
         const written = await store.changeLines(file, region.id, edit(region));
         // The owner saw the outline on this image.
-        const answer = (region.fault === 'image' || region.fault === 'link') && image && region.geometry ? pictures?.accept(region, image, formatShape(region.geometry)) : undefined;
+        const answer = (region.fault === 'image' || region.fault === 'link') && image && region.geometry ? pictures?.accept(region, image, formatShape(region.geometry, DIGITS)) : undefined;
         return answer ? { ...written, answer } : written;
       } catch (error) { throw new Error(`“${titleOf(region.notePath)}”: ${error instanceof Error ? error.message : String(error)}`); }
     };

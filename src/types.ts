@@ -1,7 +1,8 @@
 import type { TFile } from 'obsidian';
 
 export interface Point { x: number; y: number }
-export type Geometry = { type: 'rect'; x: number; y: number; width: number; height: number } | { type: 'polygon'; points: Point[] };
+/** `digits` is there only when four decimals are too coarse for the shape: a note then holds this many. */
+export type Geometry = ({ type: 'rect'; x: number; y: number; width: number; height: number } | { type: 'polygon'; points: Point[] }) & { digits?: number };
 /** An image in the vault, the note it came from, and the web address it was saved from. */
 export interface ImageRef { path: string; articlePath?: string; originalUrl?: string }
 /** An image with its size in pixels, read when it is opened. */
@@ -69,6 +70,36 @@ export interface EditorHistory {
  undo(): Promise<HistoryStep | undefined>;
  redo(): Promise<HistoryStep | undefined>;
 }
+/**
+ * What the owner has begun in an editor and not saved: a shape, a name, numbers. It is kept on this
+ * device at each step, so that a closed tab or the end of Obsidian does not take it away.
+ * Places are fractions of the image.
+ */
+/** A region as it was when something was begun on it: which one, and what it held. `shape` is as the note has it. */
+export type Origin = Pick<Region, 'id' | 'notePath' | 'title'> & { shape: string };
+export interface Draft {
+ tool: 'select' | 'rect' | 'polygon';
+ /** The points of a polygon that is not finished. */
+ points?: Point[];
+ /** The first corner of a rectangle that is not finished, and where the crosshair is. */
+ corner?: Point; cursor?: Point;
+ /** A copy of a shape on its way to its place. */
+ carried?: Geometry;
+ /** A finished shape that has no name yet, and what was typed as its name. */
+ shape?: Geometry; name?: string;
+ /** Whether a point came from the keyboard, so that all places are exact. */
+ isKeyed?: boolean;
+ /** The region that gets this shape, or these numbers. */
+ region?: Origin;
+ /** What was typed in the field of numbers. */
+ numbers?: string;
+ /** A new name that was being typed in the list. */
+ rename?: Origin & { name: string };
+ /** New names that wait in the rows of their regions, because their fields were left before they were saved. */
+ names?: Array<Origin & { name: string }>;
+ /** The file as it was when the shape was begun. */
+ seen?: string;
+}
 export interface RegionEditorOptions {
  source: MediaSource;
  imageUrl: string;
@@ -76,11 +107,20 @@ export interface RegionEditorOptions {
  selectedId?: string;
  onCreate(geometry: Geometry, title: string): Promise<Region>;
  onOpenNote(region: Region): void;
- onUpdate?(region: Region, geometry: Geometry, title: string): Promise<Region>;
+ /** Saves with the same `movement` in a row are one step to undo. */
+ onUpdate?(region: Region, geometry: Geometry, title: string, movement?: object): Promise<Region>;
  /** A shape is begun, or changed, on the picture that is on the screen now. It can be saved much later. */
  onBegin?(): void;
  /** Deletes, after a question when it cannot be undone later. Returns what to tell the owner, or undefined when the owner cancelled. */
  onDelete?(region: Region): Promise<string | undefined>;
+ /** What is begun and not saved, at each step of it. Undefined when there is nothing. */
+ onDraft?(draft: Draft | undefined): void;
+ /** Shows the table of keys. */
+ onKeys?(): void;
+ /** Whether the owner, or Obsidian, uses this key for a command. The editor then leaves it alone. */
+ isTaken?(event: KeyboardEvent): boolean;
+ /** False when the owner is in another tab: then the editor takes no focus. */
+ isInFront?(): boolean;
  /** The changes made in this editor. Without it there is no undo. */
  history?: EditorHistory;
  /** The regions as they are now, read after an undo or a redo. */
@@ -104,7 +144,8 @@ export interface RegionEditorOptions {
  renderNotice?(el: HTMLElement): void;
 }
 export interface RegionEditorHandle {
- destroy(): void;
+ /** Returns the save of a drawn shape that is still under way. */
+ destroy(): Promise<void> | undefined;
  select(id: string): void;
  /** Takes the regions as the plugin now reads them, after a change made outside the editor. */
  setRegions(regions: Region[]): void;
@@ -114,6 +155,12 @@ export interface RegionEditorHandle {
  cancel(): boolean;
  /** Does what a key means in the editor. True when it is the editor's key, so nothing else may act on it. */
  pressKey(event: KeyboardEvent): boolean;
+ /** Puts back what was begun and not saved. `isChanged`: on another picture than the one now on the screen. False when something else is under way. */
+ resume(draft: Draft, isChanged: boolean): boolean;
+ /** Saves a step that a held key has not finished. */
+ flush(): Promise<void>;
+ /** Gives the image the focus, or the field that is open. */
+ focus(): void;
  /** Redraws the selected region's details, after its note changed. */
  refresh(): void;
 }

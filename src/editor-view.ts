@@ -1,5 +1,6 @@
 import { ItemView, Notice, Scope, TFile, type App, type ViewStateResult, type WorkspaceLeaf } from 'obsidian';
 import type { HistoryStep, ImageRef, Region, RegionEditorHandle } from './types';
+import type { DraftPlace } from './drafts';
 import type ImageAnnotationPlugin from './main';
 import { mountRegionEditor } from './region-editor';
 import { excerpt } from './region-note';
@@ -7,6 +8,7 @@ import { counted } from './repairs';
 import { isFile, ROOT } from './store';
 import { stampOf } from './pictures';
 import { RegionHistory } from './history';
+import { KeysModal } from './keys-modal';
 import { onePress } from './one-press';
 import { OnePressPicker } from './one-press-picker';
 
@@ -47,12 +49,16 @@ export class ImageEditorView extends ItemView {
    * tab's work. It ends with the tab, as a note's own undo does. A deleted note is then still in the trash.
    */
   private histories = new Map<string, RegionHistory>();
+  /** Where this tab keeps what is begun and not saved. */
+  private drafts?: DraftPlace;
+  private mounts = 0;
   /** The leaf beside this one where region notes open, reused while it stays open. */
   private noteLeaf?: WorkspaceLeaf;
 
   constructor(leaf: WorkspaceLeaf, private plugin: ImageAnnotationPlugin) {
     super(leaf); onePress(this.contentEl);
     this.registerEvent(this.app.vault.on('rename', (file, oldPath) => this.follow(oldPath, file.path)));
+    this.registerEvent(this.app.workspace.on('quit', (tasks) => { tasks.add(async () => { await this.handle?.flush(); await this.plugin.drafts.settled(); }); }));
     // Obsidian reads keys at the window, before any element. Only the view's scope comes earlier.
     this.scope = new Scope(this.app.scope);
     this.scope.register(null, null, (event) => {
@@ -88,6 +94,28 @@ export class ImageEditorView extends ItemView {
     if (!this.handle || !this.state) return;
     this.handle.setRegions(this.plugin.store.regionsForImage(this.state.path));
     this.handle.refresh();
+    this.resume();
+  }
+
+  /** Obsidian gives the tab the focus: after a switch of tabs by a key, it was on nothing. */
+  override setEphemeralState(state: unknown) { super.setEphemeralState(state); if ((state as { focus?: boolean } | null)?.focus) this.handle?.focus(); }
+
+  /** Puts back a shape, a name or numbers that were begun and not saved, once the regions are read. */
+  private resume() {
+    const { handle } = this;
+    if (!handle || !this.plugin.isReady) return;
+    const waits = this.drafts?.take((found) => {
+      const { begun } = this; if (found.seen !== undefined) this.begun = found.seen;
+      if (handle.resume(found, found.seen !== undefined && found.seen !== this.shown)) return true;
+      this.begun = begun; return false;
+    });
+    if (waits) new Notice(`Something older that you began on “${nameOf(this.image!.path)}” is not saved yet either. It is kept on this device, and comes back when you annotate this image again.`, 10000);
+  }
+  /** Ends the editor. What is unfinished stays on this device, and the owner is told so. */
+  private leave() {
+    const saving = this.handle?.destroy(), path = this.image?.path; this.handle = undefined;
+    void this.drafts?.leave(saving).then((where) => { if (where && path) new Notice(`What you began on “${nameOf(path)}” is not saved yet. It is kept ${where === 'device' ? 'on this device' : 'until Obsidian closes, because this device could not store it'}, and comes back when you annotate this image again.`, 10000); });
+    this.drafts = undefined;
   }
 
   /** The file holds another picture now. The regions stay, and so does what is being drawn. */
@@ -137,10 +165,10 @@ export class ImageEditorView extends ItemView {
     void this.app.workspace.requestSaveLayout();
   }
 
-  async onClose() { this.handle?.destroy(); this.handle = undefined; }
+  async onClose() { this.mounts++; this.leave(); }
 
   private async mount() {
-    this.handle?.destroy(); this.handle = undefined; this.contentEl.empty();
+    this.leave(); this.contentEl.empty(); const turn = ++this.mounts;
     const state = this.state;
     if (!state) return;
     const { store } = this.plugin;
@@ -152,16 +180,26 @@ export class ImageEditorView extends ItemView {
     if (!url) { this.isEmpty = true; this.contentEl.createEl('p', { cls: 'ia-error', text: `The image “${state.path}” is not in this vault.` }); this.contentEl.createEl('button', { text: 'Repair its regions…' }).addEventListener('click', () => this.plugin.openRepair()); return; }
     this.image = { path: state.path, ...(state.articlePath ? { articlePath: state.articlePath } : {}), ...(state.originalUrl ? { originalUrl: state.originalUrl } : {}) };
     this.sourceSettled = !!state.articlePath;
-    const stamp = this.stampAt(state.path), size = await this.plugin.imageSize(url).catch((error) => { this.isEmpty = true; this.shown = stamp; throw error; });
+    // Asked for now, so that the image and the drafts are read at the same time.
+    const drafts = this.plugin.drafts.open(state.path, () => { if (this.drafts === drafts) this.resume(); });
+    const stamp = this.stampAt(state.path), size = await this.plugin.imageSize(url).catch((error) => { this.isEmpty = true; this.shown = stamp; void drafts.leave(); throw error; });
+    await this.plugin.drafts.ready();
+    // Another image was asked for meanwhile, or the tab was closed.
+    if (turn !== this.mounts) { void drafts.leave(); return; }
     this.isEmpty = false; this.shown = this.begun = stamp;
     this.contentEl.addClass('image-annotation-view');
+    this.drafts = drafts;
     this.handle = mountRegionEditor(this.contentEl, {
       source: { ...this.image, ...size }, imageUrl: url, regions: store.regionsForImage(state.path), selectedId: state.selectedId,
       onCreate: async (geometry, title) => { const seen = this.begun; const region = await history.create(await this.settledImage(), geometry, title); this.plugin.pictures?.written(region, seen); this.plugin.regionsChanged(region.notePath); return region; },
       // Read now, before the file can be written again.
       onBegin: () => { this.begun = this.shown; void this.plugin.pictures?.look(this.state?.path ?? state.path); },
+      onDraft: (draft) => { drafts.keep(draft && { ...draft, ...(this.begun === undefined ? {} : { seen: this.begun }) }); },
+      onKeys: () => new KeysModal(this.app).open(),
+      isTaken: (event) => this.plugin.isHotkey(event),
+      isInFront: () => this.app.workspace.getActiveViewOfType(ImageEditorView) === this,
       onOpenNote: (region) => this.plugin.run(() => this.openBeside(region)),
-      onUpdate: async (region, geometry, title) => { const seen = this.begun; const updated = await history.update(region, geometry, title); if (updated.geometry !== region.geometry) this.plugin.pictures?.written(updated, seen); this.plugin.regionsChanged(updated.notePath); return updated; },
+      onUpdate: async (region, geometry, title, movement) => { const seen = this.begun; const updated = await history.update(region, geometry, title, movement); if (updated.geometry !== region.geometry) this.plugin.pictures?.written(updated, seen); this.plugin.regionsChanged(updated.notePath); return updated; },
       onDelete: async (region) => {
         if (!(await this.plugin.confirmDelete(region))) return undefined;
         const says = await history.remove(region); this.plugin.regionsChanged(region.notePath); return says;
@@ -179,6 +217,7 @@ export class ImageEditorView extends ItemView {
       renderNotice: (el) => this.renderNotice(el),
       onOpenArticle: this.image.articlePath ? () => this.plugin.run(() => this.plugin.openArticle(this.image!)) : undefined,
     });
+    this.resume();
     // What the owner draws from now on is on this picture.
     void this.plugin.pictures?.look(state.path);
   }

@@ -14,7 +14,7 @@ const held = new WeakMap<Event, boolean>(), second = new WeakMap<Event, boolean>
 let spent: { key: string; event: Event } | undefined;
 let lastClick: { at: number; x: number; y: number; on: Element | null } | undefined;
 
-const keyOf = (event: KeyboardEvent) => event.code || event.key;
+export const keyOf = (event: KeyboardEvent) => event.code || event.key;
 const stop = (event: Event) => { event.preventDefault(); event.stopImmediatePropagation(); };
 /** By shape, not by class: in a pop-out window the classes are another window's. */
 const isKey = (event: Press | undefined): event is KeyboardEvent => !!event && 'repeat' in event;
@@ -31,7 +31,7 @@ export function isHeld(event: Press | undefined): boolean {
 }
 
 /** The key acts here, once. */
-function spend(event: Press | undefined): void { if (isKey(event)) spent = { key: keyOf(event), event }; }
+export function spend(event: Press | undefined): void { if (isKey(event)) spent = { key: keyOf(event), event }; }
 
 /** Runs what a menu's item does, unless the key was held from before the menu opened. */
 export function once(event: Press | undefined, act: () => void): void { if (isHeld(event)) return; spend(event); act(); }

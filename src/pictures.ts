@@ -3,6 +3,7 @@ import type { Answer, Geometry, Region } from './types';
 import { STEPS } from './history';
 import { isFile, Refused, type RegionStore } from './store';
 import { formatShape } from './region-note';
+import { DIGITS } from './pixels';
 import { greyOfSmall, readPicture, type Picture, type Unread } from './picture-read';
 import type { Shelf } from './picture-shelf';
 import { judge } from './picture-match';
@@ -385,7 +386,9 @@ export class Pictures {
       waiting = next;
     }
     if (before && before !== hash && !this.isUsed(before)) await this.uncopy(before);
-    if (this.listen() || isNew || isAsked) this.host.changed();
+    // Written once more with the same bytes: nothing is news, but a list that said "wait" can have its answers again.
+    const isReady = before === hash && this.store.regionsForImage(path).some((region) => this.changeOf(region));
+    if (this.listen() || isNew || isAsked || isReady) this.host.changed();
     return isAsked ? 'changed' : 'same';
   }
 
@@ -477,7 +480,8 @@ export function answersIn(index: string | undefined): Answers {
 export const stampOf = ({ stat }: TFile) => `${stat.size} ${stat.mtime}`;
 const texts = new WeakMap<Geometry, string>();
 /** A shape as its note holds it. Made once for each: a large vault asks for thousands at every change. */
-function shapeText(geometry: Geometry): string { let text = texts.get(geometry); if (text === undefined) texts.set(geometry, text = formatShape(geometry)); return text; }
+/** To four decimals, also for a shape that has more: what is remembered here, and the answers of other devices, are written so. */
+function shapeText(geometry: Geometry): string { let text = texts.get(geometry); if (text === undefined) texts.set(geometry, text = formatShape(geometry, DIGITS)); return text; }
 /** Lets other work go first, but only when this one ran for some time: each wait costs some milliseconds of its own. */
 function breath(): () => Promise<void> {
   let since = performance.now();

@@ -5,6 +5,7 @@ import { isFile, Refused, type RegionStore } from './store';
 import { normalizePolygon, normalizeRect } from './geometry';
 import { isImage } from './image-paths';
 import { formatShape, linkTarget, linkTo, P, parseShape, propertyText, titleOf } from './region-note';
+import { DIGITS } from './pixels';
 import { swapLines } from './note-properties';
 import { propertiesIn, propertyRepairs, setProperty, type Lines } from './property-repairs';
 
@@ -94,7 +95,7 @@ export class RepairPlan {
       if (this.app.metadataCache.getFirstLinkpathDest(linkTarget(propertyText(held[P.image])), region.notePath)?.path !== image) throw new Refused('its image was changed somewhere else');
       // The same shape can be written in another way, such as “0.10”.
       let shape: string | undefined;
-      try { shape = formatShape(parseShape(propertyText(held[P.shape]))); } catch { /* It is no shape now. */ }
+      try { shape = formatShape(parseShape(propertyText(held[P.shape])), DIGITS); } catch { /* It is no shape now. */ }
       if (shape !== region.found) throw new Refused('its shape was changed somewhere else');
     };
     return [{

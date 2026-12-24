@@ -48,7 +48,7 @@ Local copies saved before version 0.2 are named with a hash, so rule 3 cannot re
 Run **Image Annotation: Browse image regions** and choose a region, or select the button on its crop.
 The editor opens in a tab with the region selected.
 
-- To change the shape, drag the region or one of its handles. The change saves when you release the pointer.
+- To change the shape, drag the region or one of its handles. When you release the pointer, the editor writes the change to the note, and the line below the image says “Saved”. For an exact edge, use [the arrow keys or numbers](#draw-and-change-regions-with-keys).
   If two regions have the same shape, as after **Duplicate** or when a sync makes a conflict copy, select one in the list first.
 - To rename the region, double-click its name in the list, or press F2. Press Enter to save.
   If the name cannot be used for a note on every system, such as `.5 mm` or `left/right`, the editor offers the nearest one that can. Press Enter again to accept it.
@@ -57,6 +57,58 @@ The editor opens in a tab with the region selected.
 To delete a region, select it and press Delete, or right-click it and select **Delete region**.
 The editor tells you how many notes link to it. The region note goes to the trash, following Obsidian's trash setting.
 Links to it stay, and show as unresolved. If Obsidian is set to delete files permanently, the plugin asks you first.
+
+## Draw and change regions with keys
+
+You can do all of the work in the editor without a mouse. Places are whole pixels of the image, counted from its left and top edge.
+The line above the image shows them, and how long a step is. An arrow key goes one pixel. Shift and an arrow key go a longer step, about a fiftieth of what you see, so it gets shorter when you zoom in.
+
+**To open an image:** run **Image Annotation: Annotate an image** and choose it.
+
+**To draw a rectangle:**
+
+1. Press R. Press an arrow key, and a crosshair shows in the middle of the view.
+2. Move the crosshair to a corner. Press Space.
+3. Move it to the opposite corner. Press Space.
+4. Type a name. Press Enter.
+
+**To draw a polygon:** press P, and press Space at each point. Press Enter to finish, type a name, and press Enter.
+
+**To change a region:** press Tab until you are in the list, and select the region with Up and Down. Press Enter to go to it in the image.
+The arrow keys now move all of it. Press C to hold a corner or a point, and the arrow keys move only that. Press C again for the next one.
+If you drag a corner or a point with the mouse, it is held too. Then press an arrow key to put the edge on the exact pixel.
+
+If you hold an arrow key, the editor writes the note once, after you release the key. Keys that you press while it writes wait for their turn. One Ctrl+Z takes all of it back. Single presses are one step for Ctrl+Z too, until you wait for a second or do something else. Esc, while you hold the key, also takes it back.
+
+**To use numbers:** select a region and press N, or right-click it and select **Set position and size…**. Change the numbers and press Enter.
+A rectangle is `left top width height`, such as `120 80 640 480`. A polygon is one pair for each point, such as `120,80 760,80 400,560`.
+With a drawing tool, N makes a new region from numbers.
+
+**To draw the same shape again:** select a region and press S. The arrow keys, a click or a drag bring the copy to its place. The new region has its own name and note.
+
+A region must be wider and higher than a thousandth of the image. On an image 1000 pixels wide, that is 2 pixels.
+
+## What you began and did not save
+
+If you close the tab, or if Obsidian ends, while a shape has no name yet, the editor keeps the shape. It also keeps numbers that you typed.
+A name that you type in the list is saved when you close the tab. If Obsidian ends before that, the editor keeps the name.
+What it keeps comes back when you annotate that image again on this device. Press Esc to discard it.
+A name that came back is saved only when you press Enter in its field. If you go elsewhere, the row of the region shows the name, and **Rename** goes on with it.
+
+There are limits:
+
+- A device keeps the last 100 of these. When there are more, the oldest ends, and a notice says which image it was on.
+- If you took back points of a polygon with Ctrl+Z and Obsidian then stops suddenly, those points can come back.
+- If the computer stops suddenly, the last seconds can be missing.
+- If the device cannot store them, they stay only until Obsidian closes. A notice says so when you close the tab.
+
+## When a sync changes a region that you are changing
+
+While you draw a region again, or type its name or numbers, a sync can bring another shape or name for it. The editor then shows the newer one beside yours. Select **Keep the newer one** or **Use mine**. Enter in the field writes nothing until you choose.
+
+While you drag a region or hold an arrow key, the editor asks nothing. Your shape replaces the newer one when you release the pointer or the key. Press Ctrl+Z to get the newer shape back.
+
+If the image file was written again meanwhile, the editor tells you to look at the shape before you save it.
 
 ## Undo and redo
 
@@ -77,7 +129,7 @@ Undo refuses, and changes nothing, when it is not safe:
 - The shape, name, or note was changed somewhere else, such as by hand, by sync, or in another tab. Undo then forgets that step, so you can undo the older ones.
 
 Ctrl+Z works on regions only while the editor has the focus. In a name field it undoes typing, and in a note it undoes the note's text.
-While you draw a polygon, Ctrl+Z takes back the last point.
+While you draw a polygon, Ctrl+Z takes back the last point. While you draw a rectangle with keys, it takes back the first corner.
 Text or embeds you add to other notes are not in this history. Undo them in those notes.
 
 If you hold Ctrl+Z while you draw a polygon, it stops when the points are gone. Press it again to undo saved changes.
@@ -170,19 +222,54 @@ To stop this, turn off **Settings → Image Annotation → Notice changed pictur
 
 ## Editor keys
 
+Press **?** in the editor, or select **All keys**, to see this table there. On a Mac, use Cmd in place of Ctrl.
+
+### Anywhere in the editor
+
 | Key | Action |
 | --- | --- |
 | V | Select and change regions |
 | R | Draw a rectangle |
 | P | Draw a polygon |
-| Enter | Finish a polygon |
+| Tab | Go to the tools, the image, and the list |
 | Esc | Discard the drawing, or keep the old name |
-| Delete | Delete the selected region |
-| F2 | Rename the selected region |
-| Ctrl+Z | Undo |
+| Ctrl+Z | Undo. While you draw, take back the last point or corner |
 | Ctrl+Shift+Z or Ctrl+Y | Redo |
 | + / − / 0 | Zoom in, zoom out, fit the image |
+| ? | Show this table |
 
+### While you draw
+
+| Key | Action |
+| --- | --- |
+| Arrows | Move the crosshair by one pixel of the image |
+| Shift+arrow | Move it by a longer step. The line above the image says how long |
+| Space | Place a corner or a point. The second corner finishes a rectangle |
+| Enter | Finish a polygon. With the rectangle tool, the same as Space |
+| N | Type the numbers of the shape, in pixels |
+
+### With a region selected
+
+| Key | Action |
+| --- | --- |
+| Arrows | Move the region, or the corner or point you hold, by one pixel |
+| Shift+arrow | The same, by a longer step |
+| C / Shift+C | Hold the next or the previous corner or point, then the whole region again |
+| N | Type the position and size, in pixels |
+| S | Draw the same shape again: arrows or a click bring it to its place, and Space puts it there |
+| F2 | Rename the region |
+| Delete | Delete the region |
+
+### In the list
+
+| Key | Action |
+| --- | --- |
+| Up / Down | Select the previous or the next region |
+| Home / End | Select the first or the last region |
+| Enter | Go to the selected region in the image |
+
+If Obsidian or another plugin has one of the arrow keys, Home, End, Space, C, N, S or ? as a hotkey without Ctrl or Alt, that hotkey keeps it.
+With no region selected, the arrow keys scroll a zoomed image.
 Ctrl + scroll also zooms.
 
 ## Fingers and pens

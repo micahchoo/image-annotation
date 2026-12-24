@@ -21,7 +21,7 @@ const OLD: Disk = { from: scene(1), width: 1600, height: 1200, word: 'old' };
 const TURNED: Disk = { from: turnRight(scene(1)), width: 1200, height: 1600, word: 'turned' }, CUT: Disk = { from: cut(scene(1), .3, 0, 1, 1), width: 1120, height: 1200, word: 'cut' }, OTHER: Disk = { from: scene(2), width: 1600, height: 1200, word: 'other' };
 
 class MemoryShelf implements Shelf {
-  held: Record<ShelfName, Map<string, object>> = { images: new Map(), regions: new Map(), copies: new Map(), claims: new Map() };
+  held: Record<ShelfName, Map<string, object>> = { images: new Map(), regions: new Map(), copies: new Map(), claims: new Map(), drafts: new Map() };
   all = async <T>(name: ShelfName) => [...this.held[name].values()].map((record) => structuredClone(record)) as T[];
   keys = async (name: ShelfName) => [...this.held[name].keys()];
   get = async <T>(name: ShelfName, key: string) => this.held[name].get(key) as T | undefined;
@@ -33,12 +33,12 @@ class MemoryShelf implements Shelf {
 
 /** A device with a vault. `shelf` is what it kept from before, `index` the index that its vault holds. */
 async function device(notes: Record<string, string>, { disk = OLD, shelf = new MemoryShelf(), index = '', mtime = 1 }: { disk?: Disk | Unread; shelf?: MemoryShelf; index?: string; mtime?: number } = {}) {
-  const fake = fakeApp(notes), reads: string[] = [], told: PictureChange[][] = [], held: { disk: Disk | Unread; isBusy?: boolean } = { disk };
+  const fake = fakeApp(notes), reads: string[] = [], told: PictureChange[][] = [], held: { disk: Disk | Unread; isBusy?: boolean; seen?: PictureChange[] } = { disk };
   const store = new RegionStore(fake.app as never, () => 'Regions'); await store.load();
   const stat = fake.file(PIC).stat as { size: number; mtime: number }; Object.assign(stat, { size: 100, mtime });
   const packed = (grey: Grey) => Float32Array.from([grey.width, grey.height, ...grey.data]).buffer;
   const pictures = new Pictures(fake.app as never, store, shelf, {
-    tell: (fresh) => { told.push(fresh); }, canTell: () => !held.isBusy, changed: () => undefined,
+    tell: (fresh) => { told.push(fresh); }, canTell: () => !held.isBusy, changed: () => { held.seen = pictures.changes(); },
     read: async (_, { path }) => { reads.push(path); const { disk: now } = held; if (typeof now === 'string') return now; const { width, height, word, isPart } = now, k = 640 / Math.max(width, height), copy = draw(now.from, Math.round(width * k), Math.round(height * k)); return { hash: word, width, height, copy, isPart, small: packed(laid(copy, Math.round(copy.width / 4), Math.round(copy.height / 4))) } satisfies Picture; },
     grey: async (small) => { const [width, height, ...data] = new Float32Array(small); return { width, height, data: Float32Array.from(data) }; },
   });
@@ -78,6 +78,10 @@ describe('knowing that a picture changed', () => {
     const next = await device(Object.fromEntries(files), { shelf, disk: CUT, mtime: 3 }); await wait(HOUR); expect(next.told).toEqual([]); expect(next.changed()).toEqual(['Eyes']);
   });
 
+  it('says that a changed picture can be answered again when the same bytes were written once more', async () => {
+    const { write, held } = await known(), waiting = () => held.seen?.map(({ isOpen }) => isOpen); write(TURNED); await wait(30_000); expect(waiting()).toEqual([false]);
+    write(TURNED); held.seen = undefined; await wait(30_000); expect(waiting()).toEqual([false]);
+  });
   it('tells of a picture that changed while Obsidian was closed', async () => {
     const { files, shelf, pictures } = await known(); pictures.stop();
     const next = await device(Object.fromEntries(files), { shelf, disk: OTHER, mtime: 9 }); await wait(30_000);
@@ -352,6 +356,6 @@ describe('knowing that a picture changed', () => {
 
   it('keeps no word of the owner, and forgets all when told to', async () => {
     const { shelf, pictures } = await known({ [NOTE]: note('r-1', SHAPE, 'SECRET words\n') }); expect(JSON.stringify([...shelf.held.images.values(), ...shelf.held.regions.values()])).not.toMatch(/SECRET|Eyes/);
-    await pictures.forget(); expect(Object.values(shelf.held).map(({ size }) => size)).toEqual([0, 0, 0, 0]);
+    await pictures.forget(); expect(Object.values(shelf.held).map(({ size }) => size)).toEqual([0, 0, 0, 0, 0]);
   });
 });

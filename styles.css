@@ -3,8 +3,10 @@
 .region-editor:focus { outline: none; }
 
 /* Toolbar: tool group, then the image's own controls. */
-.region-editor__toolbar { display: flex; align-items: center; gap: 8px; }
-.region-editor__spacer { flex: 1; }
+.region-editor__toolbar { display: flex; align-items: center; gap: 8px; min-height: calc(2.3 * var(--font-ui-smaller)); }
+/* Where things are, in pixels, in the space between the tools. In a narrow tab it takes two lines, and the toolbar has room for them always. It changes at each step, and `contain` keeps the layout of that to itself. */
+.region-editor__place { contain: content; flex: 1 1 0; min-width: 0; overflow: hidden; max-height: 2.3em; line-height: 1.15; text-align: center; font-size: var(--font-ui-smaller); font-variant-numeric: tabular-nums; color: var(--text-muted); }
+.is-phone .region-editor__place { visibility: hidden; }
 .region-editor__group { display: flex; align-items: center; gap: 2px; padding: 2px; border-radius: var(--radius-m); background: var(--background-secondary); }
 .region-editor__tool.is-active, .region-editor__tool.is-active:hover { background: var(--interactive-accent); color: var(--text-on-accent); }
 .region-editor__zoom-level { min-width: 4.5ch; text-align: center; font-size: var(--font-ui-smaller); color: var(--text-muted); font-variant-numeric: tabular-nums; }
@@ -26,6 +28,15 @@
 .region-editor__handles { position: absolute; inset: 0; pointer-events: none; }
 .region-editor__handle { position: absolute; width: 12px; height: 12px; margin: -6px 0 0 -6px; border: 2px solid var(--interactive-accent); border-radius: 3px; background: var(--background-primary); pointer-events: auto; cursor: grab; touch-action: none; }
 .region-editor__handle:active { cursor: grabbing; }
+/* The corner or point that the arrow keys move. */
+.region-editor__handle.is-held { background: var(--interactive-accent); outline: 2px solid var(--background-primary); box-shadow: 0 0 0 4px var(--interactive-accent); }
+
+/* The crosshair of the keyboard: a light line between two dark ones, so that it shows on every picture. */
+.region-editor__cross { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.region-editor__cross-line { position: absolute; border: 0 solid white; box-shadow: 0 0 0 1px hsla(0, 0%, 0%, .6); }
+.region-editor__cross-line.is-upright { inset-block: 0; width: 0; margin-left: -1px; border-left-width: 1px; }
+.region-editor__cross-line.is-level { inset-inline: 0; height: 0; margin-top: -1px; border-top-width: 1px; }
+.region-editor__cross-ring { position: absolute; width: 14px; height: 14px; margin: -7px 0 0 -7px; border: 1px solid white; border-radius: 50%; box-shadow: 0 0 0 1px black; }
 
 /* A finger: a larger handle, and a target of 44 px around it that nobody sees. */
 .region-editor.is-touch .region-editor__handle { width: 16px; height: 16px; margin: -8px 0 0 -8px; border-radius: 50%; }
@@ -42,14 +53,22 @@
 .region-editor.is-docked .region-editor__toolbar { visibility: hidden; }
 .region-editor__dock-label { flex: 1; color: var(--text-muted); font-size: var(--font-ui-small); }
 .region-editor__dock .region-editor__discard, .region-editor__dock .region-editor__confirm { flex-shrink: 0; min-width: 44px; height: 100%; }
-.region-editor__dock .region-editor__namer { position: relative; flex: 1; height: 100%; width: auto; min-width: 0; margin: 0; padding: 0; border: none; background: none; box-shadow: none; }
+.region-editor__dock .region-editor__namer { max-height: none; overflow: visible; position: relative; flex: 1; height: 100%; width: auto; min-width: 0; margin: 0; padding: 0; border: none; background: none; box-shadow: none; }
 .region-editor__dock .region-editor__namer input { height: 100%; }
 .region-editor__dock .region-editor__namer-note { position: absolute; inset: 100% auto auto 0; max-width: 100%; padding: 4px 12px; border-radius: var(--radius-m); background: var(--background-primary); }
 .region-editor__dock .region-editor__namer-note:empty { display: none; }
-.region-editor__namer { position: absolute; z-index: 2; width: 240px; margin-top: 8px; padding: 8px; line-height: var(--line-height-tight); border: 1px solid var(--background-modifier-border); border-radius: var(--radius-m); background: var(--background-primary); box-shadow: var(--shadow-s); }
+.region-editor__namer { position: absolute; z-index: 2; width: 240px; margin-top: 8px; padding: 8px; line-height: var(--line-height-tight); border: 1px solid var(--background-modifier-border); border-radius: var(--radius-m); background: var(--background-primary); box-shadow: var(--shadow-s); max-height: calc(100cqh - 18px); overflow: auto; }
 .region-editor__namer input { width: 100%; }
 .region-editor__namer-note { margin-top: 4px; font-size: var(--font-ui-smaller); color: var(--text-faint); }
 .region-editor__namer-note.is-error { color: var(--text-error); }
+
+/* Two shapes or names, and which of them stands. */
+.region-editor__question { display: flex; flex-direction: column; gap: 6px; padding-top: 8px; line-height: var(--line-height-tight); font-size: var(--font-ui-small); color: var(--text-normal); }
+.region-editor__item .region-editor__question { padding: 4px 8px 8px; }
+.region-editor__question.is-over { visibility: hidden; }
+.region-editor__dock .region-editor__question { position: absolute; inset: 100% 0 auto 0; padding: 8px 12px; border: 1px solid var(--background-modifier-border); border-radius: var(--radius-m); background: var(--background-primary); }
+.is-mobile .region-editor__answer { min-height: 44px; }
+.region-editor__unsaved { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--font-ui-smaller); color: var(--text-muted); }
 
 /* The region list, drawn like a file explorer. */
 .region-editor__sidebar { display: flex; flex-direction: column; gap: 4px; min-height: 0; overflow: auto; }
@@ -70,10 +89,14 @@
 .region-editor__details { display: flex; flex-direction: column; gap: 8px; padding: 6px 8px 8px; }
 
 /* What to do next, and the keys that do it. */
-.region-editor__footer { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; min-height: 1.8em; font-size: var(--font-ui-small); color: var(--text-muted); }
-/* In a narrow tab the message comes first, and the keys give way. */
-.region-editor__status { flex: 1 0 auto; max-width: 100%; }
-.region-editor__keys { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-faint); }
+.region-editor__footer { display: flex; justify-content: space-between; align-items: end; gap: 12px; min-height: 1.8em; font-size: var(--font-ui-small); color: var(--text-muted); }
+/* In a narrow tab the message comes first, and the keys give way, each as a whole. The button stands at the end, so a message never moves it. */
+.region-editor__status { flex: 1 1 auto; min-width: 0; }
+.region-editor .region-editor__all-keys { flex: none; height: auto; line-height: 1.5; padding: 0 4px; border: none; background: none; box-shadow: none; font-size: inherit; color: var(--text-muted); text-decoration: underline; cursor: pointer; }
+.region-editor__keys { flex: 0 100000 auto; min-width: 0; max-height: 1.5em; line-height: 1.5; overflow: hidden; color: var(--text-faint); }
+.region-editor__keys span { display: inline-block; white-space: nowrap; }
+/* An empty first word: when the first key has no room, it goes to the next line too, which is not shown, and is not cut. */
+.region-editor__keys::before { content: ''; display: inline-block; }
 .region-editor__keys kbd { font-size: var(--font-ui-smaller); }
 
 
@@ -87,7 +110,7 @@
 /* While a phone names a shape, the keyboard takes half the screen. The image gets the rest. */
 .is-phone .region-editor.is-naming .region-editor__sidebar, .is-phone .region-editor.is-naming .region-editor__footer { display: none; }
 .is-phone .region-editor.is-naming .region-editor__body { grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
-.is-mobile .region-editor__keys { display: none; }
+.is-mobile :is(.region-editor__keys, .region-editor__all-keys) { display: none; }
 /* A phone on its side: the image needs the lines the hint would take. */
 @media (max-height: 500px) { .is-phone .region-editor__footer { display: none; } }
 
@@ -102,7 +125,9 @@
 .is-mobile .region-editor__item-title { min-height: 44px; }
 .is-mobile .region-editor__more { width: 44px; height: 44px; }
 .region-editor [hidden] { display: none; }
-.region-editor .clickable-icon:focus-visible, .region-editor__region:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 2px; }
+.region-editor__viewport:focus { outline: none; }
+.region-editor__viewport:focus-visible { outline: 3px solid var(--interactive-accent); outline-offset: -1px; }
+.region-editor button:focus-visible, .region-editor .clickable-icon:focus-visible, .region-editor__region:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 2px; }
 .ia-error { color: var(--text-error, #b52b35); }
 
 /* The crop block at the top of a region note, and inside every embed of one. */
@@ -127,6 +152,23 @@
 .region-crop-changed { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 0 0 var(--size-4-3); font-size: var(--font-ui-small); color: var(--text-muted); }
 .is-mobile .region-editor__notice button, .is-mobile .region-crop-repair, .is-mobile .region-crop-changed button { min-height: 44px; }
 .ia-notice-button { margin-top: 8px; }
+
+/* The table of keys. */
+.ia-keys:focus { outline: none; }
+.ia-keys:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 2px; }
+.ia-keys table { width: 100%; margin-bottom: var(--size-4-4); border-collapse: collapse; }
+.ia-keys caption { padding: 4px 0; text-align: start; font-weight: var(--font-semibold); }
+.ia-keys :is(th, td) { padding: 4px 8px 4px 0; border-top: 1px solid var(--background-modifier-border); vertical-align: top; text-align: start; font-size: var(--font-ui-small); }
+.ia-keys th { width: 11em; font-weight: normal; color: var(--text-muted); }
+
+/* A system with forced colours paints over what is drawn with backgrounds and shadows. */
+@media (forced-colors: active) {
+ .region-editor__cross-line, .region-editor__cross-ring { border-color: CanvasText; box-shadow: none; outline: 1px solid Canvas; }
+ .region-editor__handle.is-held { background: Highlight; forced-color-adjust: none; }
+ .region-editor__region, .region-editor__draft { stroke: CanvasText; }
+ .region-editor__region.is-selected { stroke: Highlight; }
+ .region-editor__tool.is-active { outline: 2px solid Highlight; }
+}
 
 /* The list of regions to repair. */
 .workspace-leaf-content .ia-repair { padding: 0 var(--size-4-4) var(--size-4-4); }
