@@ -85,6 +85,8 @@ export interface RegionEditorOptions {
  history?: EditorHistory;
  /** The regions as they are now, read after an undo or a redo. */
  currentRegions?(): Region[];
+ /** The region that the owner has in hand, as it is now: its note can be renamed, and a copy of the note can come beside it. */
+ currentOf?(region: Pick<Region, 'id' | 'notePath'>): Region | undefined;
  /** Tells the owner something when the editor has no room for its status line. */
  notify?(message: string): void;
  onOpenArticle?: () => void;

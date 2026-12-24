@@ -49,6 +49,7 @@ Run **Image Annotation: Browse image regions** and choose a region, or select th
 The editor opens in a tab with the region selected.
 
 - To change the shape, drag the region or one of its handles. The change saves when you release the pointer.
+  If two regions have the same shape, as after **Duplicate** or when a sync makes a conflict copy, select one in the list first.
 - To rename the region, double-click its name in the list, or press F2. Press Enter to save.
   If the name cannot be used for a note on every system, such as `.5 mm` or `left/right`, the editor offers the nearest one that can. Press Enter again to accept it.
 - To draw the shape again, right-click the region and select **Redraw shape**.
@@ -72,6 +73,7 @@ The line below the image says what was undone. The button's tooltip says what co
 Undo refuses, and changes nothing, when it is not safe:
 
 - Another note is now at the path or has the old name. Rename or move that note, then undo again.
+- The region's note is away, and only a copy of it is there, such as a conflict copy. Undo again when the note is back.
 - The shape, name, or note was changed somewhere else, such as by hand, by sync, or in another tab. Undo then forgets that step, so you can undo the older ones.
 
 Ctrl+Z works on regions only while the editor has the focus. In a name field it undoes typing, and in a note it undoes the note's text.

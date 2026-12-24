@@ -1,4 +1,4 @@
-import { App, ButtonComponent, type Editor, FuzzySuggestModal, MarkdownRenderChild, MarkdownView, Menu, Modal, Notice, Platform, Plugin, TFile, type WorkspaceLeaf } from 'obsidian';
+import { App, ButtonComponent, type Editor, MarkdownRenderChild, MarkdownView, Menu, Modal, Notice, Platform, Plugin, TFile, type WorkspaceLeaf } from 'obsidian';
 import type { BrokenRegion, ImageRef, Region } from './types';
 import { INDEX_PATH, ROOT, RegionStore } from './store';
 import { appendEmbed, CROP_LANGUAGE, embedInsertion, linkTarget } from './region-note';
@@ -14,13 +14,15 @@ import { REPAIR_VIEW, RepairView } from './repair-view';
 import { counted } from './repairs';
 import { answersIn, Pictures, type Answers, type PictureChange } from './pictures';
 import { DeviceShelf } from './picture-shelf';
+import { followKey, onePress } from './one-press';
+import { OnePressPicker } from './one-press-picker';
 
 /** A copy of a pre-0.2 index, kept once before the first cache write replaces it. Its regions had no notes. */
 const OLD_INDEX=`${ROOT}/index-0.1.json`;
 
 const message=(error:unknown)=>error instanceof Error?error.message:String(error);
 const nameOf=(path:string)=>path.split('/').pop()!.replace(/\.md$/,'');
-class Picker<T> extends FuzzySuggestModal<T> {
+class Picker<T> extends OnePressPicker<T> {
  constructor(app:App,private items:T[],private label:(item:T)=>string,private choose:(item:T)=>void,placeholder:string){super(app);this.setPlaceholder(placeholder);}
  getItems(){return this.items;}
  getItemText(item:T){return this.label(item);}
@@ -56,7 +58,9 @@ export default class ImageAnnotationPlugin extends Plugin implements CropHost {
   await this.readSettings();
   this.store=new RegionStore(this.app,()=>this.settings.regionFolder);
   this.repairs=new RegionHistory(this.store,path=>this.linkingNotes(path).length);
-  this.sign=this.addStatusBarItem();this.sign.addClass('mod-clickable');this.sign.hide();this.registerDomEvent(this.sign,'click',()=>this.openRepair());
+  this.registerDomEvent(window,'keydown',followKey,{capture:true});
+  this.registerEvent(this.app.workspace.on('window-open',(_leaf,win)=>this.registerDomEvent(win,'keydown',followKey,{capture:true})));
+  this.sign=this.addStatusBarItem();onePress(this.sign);this.sign.addClass('mod-clickable');this.sign.hide();this.registerDomEvent(this.sign,'click',()=>this.openRepair());
   this.watch=new BrokenWatch(this.app,this.store,fresh=>this.tellBroken(fresh),unseen=>this.showSigns({broken:unseen}));
   this.registerView(REPAIR_VIEW,leaf=>new RepairView(leaf,this));
   this.addCommand({id:'repair-regions',name:'Repair image regions',callback:()=>this.openRepair()});
@@ -90,7 +94,7 @@ export default class ImageAnnotationPlugin extends Plugin implements CropHost {
    this.addImageMenuItem(Menu.forEvent(event),{value,label:element.alt||'Image',articlePath:article?.path});
   });
   this.registerMarkdownCodeBlockProcessor(CROP_LANGUAGE,(_source,el,ctx)=>{
-   const child=new MarkdownRenderChild(el);ctx.addChild(child);
+   const child=new MarkdownRenderChild(el);ctx.addChild(child);onePress(el);
    const path=ctx.sourcePath,draw=()=>this.run(()=>renderCrop(this,path,el));
    if(!this.crops.has(path))this.crops.set(path,new Set());
    this.crops.get(path)!.add(draw);
@@ -287,7 +291,7 @@ export default class ImageAnnotationPlugin extends Plugin implements CropHost {
  /** Asks for a note, most recently edited first, and adds the region's embed at its end. */
  insertRegionElsewhere(region:Region){
   const notes=this.app.vault.getMarkdownFiles().filter(file=>file.path!==region.notePath).sort((a,b)=>b.stat.mtime-a.stat.mtime);
-  new Picker(this.app,notes,file=>file.path.replace(/\.md$/,''),file=>this.run(()=>this.addAtEnd(region,file)),`Add “${region.title}” to the end of…`).open();
+  new Picker(this.app,notes,file=>file.path.replace(/\.md$/,''),file=>this.run(()=>this.addAtEnd(this.store.current(region)??region,file)),`Add “${region.title}” to the end of…`).open();
  }
  private async addAtEnd(region:Region,file:TFile){
   await this.app.vault.process(file,text=>appendEmbed(text,this.embedText(region,file.path)));
@@ -361,7 +365,7 @@ function isOldIndex(text:string){
 
 class DeleteRegionModal extends Modal {
  private answered=false;
- constructor(private plugin:ImageAnnotationPlugin,private region:Region,private links:number,private forGood:boolean,private resolve:(confirmed:boolean)=>void){super(plugin.app);}
+ constructor(private plugin:ImageAnnotationPlugin,private region:Region,private links:number,private forGood:boolean,private resolve:(confirmed:boolean)=>void){super(plugin.app);onePress(this.containerEl);}
  onOpen(){
   this.setTitle(`Delete “${this.region.title}”?`);
   this.contentEl.createEl('p',{text:`${this.forGood?'Obsidian is set to delete files permanently, so its note will not be in the trash.':'Its note is deleted, with everything you wrote in it.'} Undo can bring it back only while this tab is open.`});
@@ -374,7 +378,7 @@ class DeleteRegionModal extends Modal {
 }
 
 class ReviewModal extends Modal {
- constructor(private plugin:ImageAnnotationPlugin,private title:string,private paths:string[],private actionLabel:string,private action:()=>Promise<void>){super(plugin.app);}
+ constructor(private plugin:ImageAnnotationPlugin,private title:string,private paths:string[],private actionLabel:string,private action:()=>Promise<void>){super(plugin.app);onePress(this.containerEl);}
  onOpen(){
   this.setTitle(this.title);
   this.contentEl.createEl('p',{text:'Review the affected files before continuing.'});
@@ -390,7 +394,7 @@ class ReviewModal extends Modal {
 class CleanupProgressModal extends Modal {
  readonly controller=new AbortController();
  private status?:HTMLElement;
- constructor(private plugin:ImageAnnotationPlugin){super(plugin.app);}
+ constructor(private plugin:ImageAnnotationPlugin){super(plugin.app);onePress(this.containerEl);}
  onOpen(){
   this.setTitle('Checking image snapshots');
   this.status=this.contentEl.createEl('p',{text:'Checking references…'});

@@ -765,3 +765,66 @@ describe('changes that come during a rename, and the order of overlapping region
     expect(items().map((i) => i.dataset.regionId)).toEqual(['a', 'big']);
   });
 });
+
+describe('a copy of a region note on the same place', () => {
+  const eyes = region('r-a', 'Eyes'), copy = region('r-a-9ek9', 'Eyes.sync-conflict'), title = (name: string) => Array.from(host.querySelectorAll<HTMLElement>('.region-editor__item-title')).find((one) => one.textContent === name)!;
+  const shape = (id: string) => q<SVGElement>(`.region-editor__region[data-region-id="${id}"]`);
+  /** The mouse presses what is drawn on top there. */
+  const drag = async (svg: Element) => { pointer(host.querySelectorAll('.region-editor__region').item(host.querySelectorAll('.region-editor__region').length - 1), 'pointerdown', 30, 30); pointer(svg, 'pointermove', 50, 50); pointer(svg, 'pointerup', 50, 50); await flush(); };
+
+  it('is not moved in the place of the region that is selected', async () => {
+    const svg = mount([eyes]); title('Eyes').click(); handle!.setRegions([eyes, copy]); await drag(svg);
+    expect(options.onUpdate).toHaveBeenCalledTimes(1); expect(vi.mocked(options.onUpdate!).mock.calls[0][0].id).toBe('r-a');
+  });
+  it('is not moved also when it has the older shape and lies over the region', async () => {
+    const svg = mount([eyes]); title('Eyes').click(); handle!.setRegions([eyes, { ...copy, geometry: { type: 'rect', x: 0.25, y: 0.25, width: 0.1, height: 0.1 } }]); await drag(svg);
+    expect(vi.mocked(options.onUpdate!).mock.calls.map(([one]) => one.id)).toEqual(['r-a']);
+  });
+  it('is moved when it is the one selected in the list', async () => {
+    const svg = mount([eyes, copy]); title(copy.title).click(); await drag(svg);
+    expect(vi.mocked(options.onUpdate!).mock.calls.map(([one]) => one.id)).toEqual(['r-a-9ek9']);
+  });
+  it('changes nothing when none is selected, says why, and selects the first', async () => {
+    const svg = mount([copy, eyes]); await drag(svg);
+    expect(options.onUpdate).not.toHaveBeenCalled(); expect(q('.region-editor__status').textContent).toMatch(/2 regions have this shape\. “Eyes” is selected now/);
+    await drag(svg); expect(vi.mocked(options.onUpdate!).mock.calls.map(([one]) => one.id)).toEqual(['r-a']);
+  });
+  it('draws the selected one on top', () => { mount([eyes, copy]); title('Eyes').click(); expect(shape('r-a-9ek9').compareDocumentPosition(shape('r-a')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy(); });
+  it('is not selected in the place of a note that is away, and the note is selected again when it is back', () => {
+    // While the note is away the copy has its region_id.
+    let now: Region | undefined = eyes; mount([eyes], { currentOf: () => now }); title('Eyes').click();
+    now = undefined; handle!.setRegions([{ ...copy, id: 'r-a' }]); expect(q('.region-editor__item.is-selected')).toBeNull();
+    now = eyes; handle!.setRegions([copy, eyes]); expect(q('.region-editor__item.is-selected').dataset.regionId).toBe('r-a');
+  });
+});
+
+describe('a redraw after a sync', () => {
+  const eyes = region('a', 'Eyes'), lips = region('b', 'Lips');
+  it.each(['.is-selected .region-editor__item-title', '.is-selected .region-editor__more', '.region-editor__open-note', '.region-editor__insert', '.region-editor__insert-elsewhere'])('keeps the focus on %s, and what is selected', (control) => {
+    mount([eyes, lips], { onInsert: vi.fn(), insertTarget: () => 'Log' }); handle!.select('a'); q(control).focus(); expect(document.activeElement).toBe(q(control));
+    handle!.setRegions([eyes, lips, region('c', 'Nose')]); expect(document.activeElement).toBe(q(control)); expect(document.activeElement).not.toBe(document.body);
+    handle!.refresh(); expect(document.activeElement).toBe(q(control)); expect(q('.is-selected').dataset.regionId).toBe('a');
+  });
+  it('keeps the focus on the button above the list', () => {
+    mount([eyes], { renderNotice: (el) => { const repair = document.createElement('button'); repair.textContent = 'Repair…'; el.append(repair); } }); q('.region-editor__notice button').focus();
+    handle!.setRegions([eyes, lips]); expect(document.activeElement).toBe(q('.region-editor__notice button'));
+  });
+  it('gives the focus to the editor when the region is gone, and takes it from nowhere else', () => {
+    mount([eyes, lips]); handle!.select('a'); handle!.setRegions([lips]); expect(document.activeElement).toBe(q('.region-editor'));
+    const field = document.createElement('input'); host.append(field); field.focus(); handle!.setRegions([lips, eyes]); expect(document.activeElement).toBe(field);
+  });
+});
+
+describe('one press is one act', () => {
+  const held = (target: EventTarget, k = 'Enter') => target.dispatchEvent(new KeyboardEvent('keydown', { key: k, code: k, repeat: true, bubbles: true, cancelable: true }));
+  it('does not take a held Enter as the yes to another name', async () => {
+    const svg = mount(); pointer(svg, 'pointerdown', 10, 20); pointer(svg, 'pointermove', 30, 50); pointer(svg, 'pointerup', 30, 50);
+    const input = namer()!; input.value = 'a/b'; key(input, 'Enter'); held(input); held(input); await flush(); expect(options.onCreate).not.toHaveBeenCalled();
+    key(input, 'Enter'); await flush(); expect(options.onCreate).toHaveBeenCalledTimes(1);
+  });
+  it('inserts once for a double click', () => {
+    const onInsert = vi.fn(); mount([region('a', 'Eyes')], { onInsert, insertTarget: () => 'Log' }); handle!.select('a');
+    for (const detail of [1, 2]) q('.region-editor__insert').dispatchEvent(new MouseEvent('click', { detail, bubbles: true, cancelable: true }));
+    expect(onInsert).toHaveBeenCalledTimes(1);
+  });
+});

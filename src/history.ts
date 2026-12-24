@@ -1,6 +1,7 @@
 import type { EditorHistory, Geometry, HistoryStep, ImageRef, KeptNote, NoteChange, Region } from './types';
 import { Refused, type RegionStore } from './store';
 import { isTranslation } from './geometry';
+import type { RegionRef } from './same-region';
 
 /** Steps kept. A step is small, but a deleted note is held whole. */
 export const STEPS = 100;
@@ -8,11 +9,12 @@ export const STEPS = 100;
 /** One change, with what is needed to take it back, and to check first that it still stands. */
 type Step =
   | { kind: 'made' | 'deleted'; what: string; note: KeptNote }
-  | { kind: 'changed'; what: string; id: string; title: string; name?: Swap; shape?: Swap }
+  | { kind: 'changed'; what: string; ref: RegionRef; title: string; name?: Swap; shape?: Swap }
   | { kind: 'repaired'; what: (count: number) => string; changes: NoteChange[] };
 interface Swap { before: string; after: string }
 
 const reasonOf = (error: unknown) => (error instanceof Error ? error.message : String(error)).replace(/\.$/, '');
+const refOf = ({ id, notePath }: Region): RegionRef => ({ id, notePath });
 const titleOf = (step: Exclude<Step, { kind: 'repaired' }>) => (step.kind === 'changed' ? step.title : step.note.region.title);
 
 /**
@@ -35,25 +37,25 @@ export class RegionHistory implements EditorHistory {
   }
 
   async duplicate(region: Region): Promise<Region> {
-    return this.made('copy', await this.store.duplicate(region.id));
+    return this.made('copy', await this.store.duplicate(region));
   }
 
   async update(region: Region, geometry: Geometry, title: string): Promise<Region> {
     let updated = region, name: Swap | undefined, shape: Swap | undefined;
     try {
       if (title !== region.title) {
-        updated = await this.store.rename(region.id, title);
+        updated = await this.store.rename(region, title);
         if (updated.title !== region.title) name = { before: region.title, after: updated.title };
       }
       if (JSON.stringify(geometry) !== JSON.stringify(region.geometry)) {
-        const { region: reshaped, before, after } = await this.store.setShape(region.id, geometry);
+        const { region: reshaped, before, after } = await this.store.setShape(updated, geometry);
         updated = reshaped;
         if (before !== after) shape = { before, after };
       }
     } finally {
       // Also when the shape failed after the name was written: that name can be taken back.
       const what = !shape ? 'new name of' : name ? 'redraw of' : isTranslation(region.geometry, geometry) ? 'move of' : 'new shape of';
-      if (name || shape) this.record({ kind: 'changed', what, id: region.id, title: updated.title, name, shape });
+      if (name || shape) this.record({ kind: 'changed', what, ref: refOf(updated), title: updated.title, name, shape });
     }
     return updated;
   }
@@ -61,7 +63,7 @@ export class RegionHistory implements EditorHistory {
   /** Deletes a region's note. Returns what to tell the owner. */
   async remove(region: Region): Promise<string> {
     const links = this.linksTo(region.notePath);
-    this.record({ kind: 'deleted', what: 'delete of', note: await this.store.remove(region.id) });
+    this.record({ kind: 'deleted', what: 'delete of', note: await this.store.remove(region) });
     return `Deleted “${region.title}”. ${this.leftBehind(links)}Undo brings it back.`;
   }
 
@@ -134,26 +136,26 @@ export class RegionHistory implements EditorHistory {
         const says = region ? `Its note is back.${links}` : `Its note is back, but its image “${step.note.region.source.path}” is not in the vault, so the region cannot be shown.${links}`;
         return { step: { ...step, note }, region, says };
       }
-      const { region } = step.note, links = this.linksTo(this.store.standing(region.id).notePath);
-      return { step: { ...step, note: await this.store.remove(region.id, step.note) }, says: `${this.leftBehind(links)}${back ? 'Redo' : 'Undo'} brings it back.` };
+      const { region } = step.note, links = this.linksTo(this.store.standing(region).notePath);
+      return { step: { ...step, note: await this.store.remove(region, step.note) }, says: `${this.leftBehind(links)}${back ? 'Redo' : 'Undo'} brings it back.` };
     }
-    const { id, name, shape } = step, turned = (swap: Swap) => (back ? [swap.before, swap.after] as const : [swap.after, swap.before] as const);
-    let region = this.store.standing(id);
+    const { ref, name, shape } = step, turned = (swap: Swap) => (back ? [swap.before, swap.after] as const : [swap.after, swap.before] as const);
+    let region = this.store.standing(ref);
     // The name can be refused by another note, so look before the shape is written.
-    if (name) this.store.checkName(id, ...turned(name));
-    if (shape) region = (await this.store.setShape(id, ...turned(shape))).region;
+    if (name) this.store.checkName(region, ...turned(name));
+    if (shape) region = (await this.store.setShape(region, ...turned(shape))).region;
     if (name) {
-      try { region = await this.store.renameBack(id, ...turned(name)); }
+      try { region = await this.store.renameBack(region, ...turned(name)); }
       catch (error) {
-        if (shape) { const [wrote, had] = turned(shape); await this.store.setShape(id, had, wrote); }
+        if (shape) { const [wrote, had] = turned(shape); await this.store.setShape(region, had, wrote); }
         throw error;
       }
     }
-    return { step: { ...step, title: region.title }, region, says: name ? `The region is “${region.title}” again.` : undefined };
+    return { step: { ...step, ref: refOf(region), title: region.title }, region, says: name ? `The region is “${region.title}” again.` : undefined };
   }
 
   private async made(what: string, region: Region): Promise<Region> {
-    this.record({ kind: 'made', what, note: await this.store.keep(region.id) });
+    this.record({ kind: 'made', what, note: await this.store.keep(region) });
     return region;
   }
   private record(step: Step) {
@@ -162,8 +164,7 @@ export class RegionHistory implements EditorHistory {
   }
   private describe(step: Step) {
     if (step.kind === 'repaired') return step.what(step.changes.length);
-    const id = step.kind === 'changed' ? step.id : step.note.region.id;
-    return `${step.what} “${this.store.getRegion(id)?.title ?? titleOf(step)}”`;
+    return `${step.what} “${this.store.current(step.kind === 'changed' ? step.ref : step.note.region)?.title ?? titleOf(step)}”`;
   }
   private leftBehind(links: number) {
     return links ? `${links === 1 ? '1 note links' : `${links} notes link`} to it. ` : '';

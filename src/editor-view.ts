@@ -1,4 +1,4 @@
-import { FuzzySuggestModal, ItemView, Notice, Scope, TFile, type App, type ViewStateResult, type WorkspaceLeaf } from 'obsidian';
+import { ItemView, Notice, Scope, TFile, type App, type ViewStateResult, type WorkspaceLeaf } from 'obsidian';
 import type { HistoryStep, ImageRef, Region, RegionEditorHandle } from './types';
 import type ImageAnnotationPlugin from './main';
 import { mountRegionEditor } from './region-editor';
@@ -7,6 +7,8 @@ import { counted } from './repairs';
 import { isFile, ROOT } from './store';
 import { stampOf } from './pictures';
 import { RegionHistory } from './history';
+import { onePress } from './one-press';
+import { OnePressPicker } from './one-press-picker';
 
 export const EDITOR_VIEW = 'image-annotation-editor';
 /** What a tab remembers across a restart: the image, where it came from, and the selected region. */
@@ -15,7 +17,7 @@ export interface EditorState { path: string; articlePath?: string; originalUrl?:
 const nameOf = (path: string) => path.split('/').pop()!.replace(/\.md$/, '');
 
 /** Asks which note an image came from, when several embed it. Escape answers "none". */
-class SourcePicker extends FuzzySuggestModal<string | null> {
+class SourcePicker extends OnePressPicker<string | null> {
   private answered = false;
   constructor(app: App, private paths: string[], private answer: (path: string | undefined) => void) { super(app); this.setPlaceholder('Which note did this image come from?'); }
   getItems() { return [...this.paths, null]; }
@@ -49,7 +51,7 @@ export class ImageEditorView extends ItemView {
   private noteLeaf?: WorkspaceLeaf;
 
   constructor(leaf: WorkspaceLeaf, private plugin: ImageAnnotationPlugin) {
-    super(leaf);
+    super(leaf); onePress(this.contentEl);
     this.registerEvent(this.app.vault.on('rename', (file, oldPath) => this.follow(oldPath, file.path)));
     // Obsidian reads keys at the window, before any element. Only the view's scope comes earlier.
     this.scope = new Scope(this.app.scope);
@@ -166,6 +168,7 @@ export class ImageEditorView extends ItemView {
       },
       history: { next: (way) => history.next(way), undo: () => stepped(history.undo()), redo: () => stepped(history.redo()) },
       currentRegions: () => store.regionsForImage(this.state?.path ?? state.path),
+      currentOf: (region) => store.current(region),
       notify: (message) => { new Notice(message); },
       onDuplicate: async (region) => { const copy = await history.duplicate(region); this.plugin.regionsChanged(copy.notePath); return copy; },
       onInsert: (region) => this.plugin.run(() => this.plugin.insertRegion(region)),

@@ -6,6 +6,7 @@ import { snapshotSourceName } from './image-paths';
 import { CROP_LANGUAGE, P, formatShape, freeName, idFromPath, isShapeLike, isWhole, linkTarget, linksImage, newRegionNote, parseShape, propertyText, readRegion, setShape, shapeOf, signsOf, swapShape, titleOf } from './region-note';
 import { headOf, lineWith, propertyLine, swapLines, yamlOf } from './note-properties';
 import { isSameNote, linkTargets, rewriteLinks } from './note-links';
+import { copyId, haveOneOrigin, isNamedAsCopy, whichNote, type RegionRef } from './same-region';
 
 /** The plugin's folder, and the index inside it that Image Graph reads. Neither name may change. */
 export const ROOT = 'Image Annotation';
@@ -61,6 +62,8 @@ export class RegionStore {
   private hidden = new Map<string, BrokenRegion>();
   /** The ids of notes that cannot be read now, each with the note's path. */
   private held = new Map<string, string>();
+  /** Where Obsidian renamed a region's note to, with the region_id it had. A name alone does not tell a renamed note from a copy. */
+  private moved = new Map<string, string>();
 
   /** `folder` names where new region notes go; it is read at each creation, so a changed setting applies at once. */
   constructor(private readonly app: App, private readonly folder: () => string) {}
@@ -95,6 +98,8 @@ export class RegionStore {
   /** Whether a region, shown or broken, needs this image. */
   usesImage(path: string): boolean { return this.imagePaths().paths.includes(path); }
   getRegion(id: string): Region | undefined { return this.regions.get(id); }
+  /** The region that a person has in hand, as it is now, wherever Obsidian moved its note. Undefined when that is not certain. */
+  current(ref: RegionRef): Region | undefined { const found = this.meant(ref); return found && found !== 'unsure' && !('problem' in found) ? found : undefined; }
   regionAt(notePath: string): Region | BrokenRegion | undefined { const id = this.idByPath.get(notePath); return id ? this.regions.get(id) ?? this.broken.get(id) : undefined; }
   regionsForImage(path: string): Region[] { return this.allRegions().filter((region) => region.source.path === path); }
 
@@ -157,7 +162,8 @@ export class RegionStore {
   }
 
   async noteRenamed(file: TFile, oldPath: string): Promise<boolean> {
-    const last = this.known.get(oldPath);
+    const last = this.known.get(oldPath), id = this.idByPath.get(oldPath);
+    if (id) this.moved.set(file.path, id);
     if (last) { this.known.delete(oldPath); this.known.set(file.path, last); }
     const moved = this.noteRemoved(oldPath);
     return (await this.noteChanged(file)) || moved;
@@ -177,15 +183,16 @@ export class RegionStore {
    * Writes a shape, and nothing else in the note. `text` is the shape as the property holds it.
    * With `expected`, refuses when the property holds anything else. Returns both texts, for undo.
    */
-  async setShape(id: string, shape: Geometry | string, expected?: string): Promise<{ region: Region; before: string; after: string }> {
-    const region = this.require(id), after = typeof shape === 'string' ? shape : formatShape(shape);
+  async setShape(ref: string | RegionRef, shape: Geometry | string, expected?: string): Promise<{ region: Region; before: string; after: string }> {
+    const region = this.require(ref), after = typeof shape === 'string' ? shape : formatShape(shape);
     // Read it as every later reader will, before it is written: a shape that rounds to nothing is no region.
     const geometry = parseShape(after);
     let before = '';
     const check = (found: string) => { if (expected !== undefined && found !== expected) throw new Refused('its shape was changed somewhere else'); before = found; };
     let unusual = false;
     await this.app.vault.process(this.fileOf(region), (text) => {
-      const found = shapeOf(text);
+      const found = shapeOf(text), id = propertyLine(text, P.id);
+      if (typeof id !== 'string' && id.value && !haveOneOrigin(id.value, region.id)) throw new Refused('another region is in its note now');
       if (found === undefined) { unusual = true; return text; }
       check(found); return swapShape(text, after);
     });
@@ -197,21 +204,21 @@ export class RegionStore {
   }
 
   /** Names a region, numbered when the name is taken. */
-  async rename(id: string, title: string): Promise<Region> {
-    const region = this.require(id), folder = parentOf(region.notePath);
+  async rename(ref: string | RegionRef, title: string): Promise<Region> {
+    const region = this.require(ref), folder = parentOf(region.notePath);
     const isTaken = this.isTaken(folder), name = freeName(title, (candidate) => candidate !== region.title && isTaken(candidate));
     return this.moveTo(region, name);
   }
 
   /** Gives a region called `expected` exactly the name `title`, or refuses. */
-  async renameBack(id: string, title: string, expected: string): Promise<Region> {
-    const region = this.checkName(id, title, expected);
+  async renameBack(ref: string | RegionRef, title: string, expected: string): Promise<Region> {
+    const region = this.checkName(ref, title, expected);
     return this.moveTo(region, title);
   }
 
   /** Refuses when `renameBack` would. */
-  checkName(id: string, title: string, expected: string): Region {
-    const region = this.require(id);
+  checkName(ref: string | RegionRef, title: string, expected: string): Region {
+    const region = this.require(ref);
     if (region.title !== expected) throw new Refused(`it was renamed to “${region.title}” somewhere else`);
     const path = pathIn(parentOf(region.notePath), title);
     if (this.app.vault.getAbstractFileByPath(path)) throw new Refused(`another note is now at “${path}”. Rename or move that note, then try again`, true);
@@ -219,8 +226,8 @@ export class RegionStore {
   }
 
   /** The region's note as it is now, unsaved words included, so it can be brought back or compared. */
-  async keep(id: string): Promise<KeptNote> {
-    const region = this.require(id), file = this.fileOf(region);
+  async keep(ref: string | RegionRef): Promise<KeptNote> {
+    const region = this.require(ref), file = this.fileOf(region);
     await this.saveOpen(file);
     const bytes = await this.app.vault.readBinary(file), { ctime, mtime } = file.stat;
     return { region, bytes, dates: { ctime, mtime }, ...this.filesOf(region), links: linkTargets(textOf(bytes), (path) => this.app.metadataCache.getFirstLinkpathDest(path, file.path)) };
@@ -230,8 +237,8 @@ export class RegionStore {
    * Deletes a region's note as the owner's trash setting says, and returns it as it was. With
    * `expected`, refuses when the note holds anything else. Links that followed a moved file do not count.
    */
-  async remove(id: string, expected?: KeptNote): Promise<KeptNote> {
-    const kept = await this.keep(id), file = this.fileOf(kept.region);
+  async remove(ref: string | RegionRef, expected?: KeptNote): Promise<KeptNote> {
+    const kept = await this.keep(ref), file = this.fileOf(kept.region);
     if (expected && !sameBytes(kept.bytes, expected.bytes) && !isSameNote(textOf(kept.bytes), this.follow(expected).text)) throw new Refused('its note was changed after that');
     await this.app.fileManager.trashFile(file);
     // Obsidian reports a trash that does not work in a notice of its own, not as an error.
@@ -246,8 +253,9 @@ export class RegionStore {
    */
   async restore(kept: KeptNote): Promise<RestoredNote> {
     const { region, dates } = kept, path = region.notePath;
-    const held = this.regions.get(region.id)?.notePath ?? this.broken.get(region.id)?.notePath;
-    if (held) throw new Refused(`it is already back, at “${held}”`);
+    const held = this.holderOf(region.id);
+    // A copy that came while the note was away has its region_id for now. It gives it back.
+    if (held && !this.isOnlyCopy(held, path, region.id)) throw new Refused(`it is already back, at “${held}”`);
     if (this.app.vault.getAbstractFileByPath(path) || await this.app.vault.adapter.exists(path)) throw new Refused(`another note is now at “${path}”. Rename or move that note, then try again`, true);
     const folder = parentOf(path);
     if (folder) await ensureFolder(this.app, folder);
@@ -256,20 +264,20 @@ export class RegionStore {
     await this.app.vault.createBinary(path, bytes, count ? { ctime: dates.ctime, mtime: Date.now() } : dates);
     const now = (file?: TFile) => file && (this.alive(file) ?? this.app.metadataCache.getFirstLinkpathDest(file.name, path))?.path;
     const image = now(kept.image), article = now(kept.article);
-    if (!image) { this.remember({ id: region.id, notePath: path, fault: 'image', problem: `The image “${region.source.path}” is not in this vault.`, imagePath: region.source.path, geometry: region.geometry }); return { note: { ...kept, bytes }, followed: count }; }
+    if (!image) { await this.take({ id: region.id, notePath: path, fault: 'image', problem: `The image “${region.source.path}” is not in this vault.`, imagePath: region.source.path, geometry: region.geometry }); return { note: { ...kept, bytes }, followed: count }; }
     const source: ImageRef = { ...region.source, path: image };
     if (article) source.articlePath = article; else delete source.articlePath;
     const restored = { ...region, source };
-    this.remember(restored);
+    await this.take(restored);
     return { note: { region: restored, bytes, dates, ...this.filesOf(restored), links: linkTargets(text, (link) => this.app.metadataCache.getFirstLinkpathDest(link, path)) }, region: restored, followed: count };
   }
 
   /** A region that can be changed, or the reason why not. */
-  standing(id: string): Region {
-    const region = this.regions.get(id), broken = this.broken.get(id);
-    if (region) return region;
-    if (broken) throw new Refused(`its note cannot be read as a region. ${broken.problem} Correct that, then try again`, true);
-    throw new Refused('its note is not in the vault any more');
+  standing(ref: string | RegionRef): Region {
+    const found = this.find(ref);
+    if (!found) throw new Refused('its note is not in the vault any more');
+    if ('problem' in found) throw new Refused(`its note cannot be read as a region. ${found.problem} Correct that, then try again`, true);
+    return found;
   }
 
   /**
@@ -300,8 +308,8 @@ export class RegionStore {
   async turnBack(change: NoteChange, back: boolean): Promise<NoteChange> {
     if (!('file' in change) && 'answer' in change) { change.answer[back ? 'undo' : 'redo'](); return change; }
     if ('from' in change) { if (back) await this.move({ from: change.to, to: change.from }); else await this.move(change); return change; }
-    const held = this.regions.get(change.id)?.notePath ?? this.broken.get(change.id)?.notePath, byId = held ? this.app.vault.getAbstractFileByPath(held) : null;
-    const file = this.alive(change.file) ?? (isFile(byId) ? byId : undefined);
+    const held = this.alive(change.file) ? undefined : this.find({ id: change.id, notePath: change.file.path })?.notePath, found = held ? this.app.vault.getAbstractFileByPath(held) : null;
+    const file = this.alive(change.file) ?? (isFile(found) ? found : undefined);
     if (!file) throw new Refused('its note is not in the vault any more');
     const [before, after] = back ? [change.after, change.before] : [change.before, change.after];
     const now = this.known.get(file.path);
@@ -335,8 +343,8 @@ export class RegionStore {
   }
 
   /** A new note beside the original, with the same image and shape and none of its text. */
-  async duplicate(id: string): Promise<Region> {
-    const region = this.require(id);
+  async duplicate(ref: string | RegionRef): Promise<Region> {
+    const region = this.require(ref);
     return this.create(region.source, region.geometry, region.title, parentOf(region.notePath) || this.folder());
   }
 
@@ -420,7 +428,7 @@ export class RegionStore {
     if (title === region.title) return region;
     const notePath = pathIn(parentOf(region.notePath), title);
     await this.app.fileManager.renameFile(this.fileOf(region), notePath);
-    this.forget(region.notePath);
+    this.forget(region.notePath); this.moved.set(notePath, region.id);
     const renamed = { ...region, title, notePath };
     this.remember(renamed);
     return renamed;
@@ -551,10 +559,12 @@ export class RegionStore {
    * whole region gets an id unasked: any other note can be another person's, so it is known by its path.
    */
   private async adopt(file: TFile, region: Region | BrokenRegion): Promise<void> {
-    const holder = this.regions.get(region.id)?.notePath ?? this.broken.get(region.id)?.notePath ?? this.held.get(region.id);
+    const holder = this.holderOf(region.id) ?? this.held.get(region.id);
+    // A sync can move a note aside as its copy, and put the note back a moment later. The note keeps its region_id, not the one that was there first.
+    if (holder && this.holderOf(region.id) && isWhole(region) && this.known.get(file.path)?.id === region.id && this.isOnlyCopy(holder, file.path, region.id)) { await this.take(region); this.learn(file, region); return; }
     if (holder && holder !== file.path && !isWhole(region)) region = { ...region, id: idFromPath(file.path) };
     else if (holder && holder !== file.path) {
-      const { id: shared } = region, id = `${shared}-${shortHash(file.path)}`;
+      const { id: shared } = region, id = copyId(shared, shortHash(file.path));
       let unusual = false;
       await this.app.vault.process(file, (text) => {
         const found = propertyLine(text, P.id);
@@ -566,6 +576,19 @@ export class RegionStore {
     }
     this.remember(region);
     this.learn(file, region);
+  }
+
+  /** The path of the note that has this region_id now. */
+  private holderOf(id: string): string | undefined { return this.regions.get(id)?.notePath ?? this.broken.get(id)?.notePath; }
+  /** Whether a note that has the region_id of the one at `path` is only a copy of it: by its name, and Obsidian did not rename the note to it. */
+  private isOnlyCopy(holder: string, path: string, id: string): boolean { return isNamedAsCopy(holder, path) && this.moved.get(holder) !== id; }
+  /** Remembers a region whose region_id a copy can have. Then the copy gets another. */
+  private async take(region: Region | BrokenRegion): Promise<void> {
+    const holder = this.holderOf(region.id), copy = holder && holder !== region.notePath ? this.regionAt(holder) : undefined;
+    if (copy) this.forget(copy.notePath);
+    this.remember(region);
+    const file = copy && this.app.vault.getAbstractFileByPath(copy.notePath);
+    if (copy && file && isFile(file)) await this.adopt(file, copy);
   }
 
   private remember(region: Region | BrokenRegion): void {
@@ -600,9 +623,18 @@ export class RegionStore {
     this.snapshot = undefined;
   }
 
-  private require(id: string): Region {
-    const region = this.regions.get(id);
-    if (!region) throw new Error('This region could not be found. Its note may have been deleted or renamed outside Obsidian.');
+  private meant(ref: RegionRef) { const other = this.regions.get(ref.id) ?? this.broken.get(ref.id); return whichNote(ref, this.regionAt(ref.notePath), other, !!other && this.moved.get(other.notePath) === ref.id); }
+  /** The region that is meant now, readable or not. An id alone means the note that has it. Refuses when only a copy can be meant. */
+  private find(ref: string | RegionRef): Region | BrokenRegion | undefined {
+    if (typeof ref === 'string') return this.regions.get(ref) ?? this.broken.get(ref);
+    const found = this.meant(ref);
+    if (found === 'unsure') throw new Refused(`the note “${ref.notePath}” is not in the vault now, and “${this.holderOf(ref.id)}” can be a copy of it`, true);
+    return found;
+  }
+
+  private require(ref: string | RegionRef): Region {
+    const region = this.find(ref);
+    if (!region || 'problem' in region) throw new Error('This region could not be found. Its note may have been deleted or renamed outside Obsidian.');
     return region;
   }
 

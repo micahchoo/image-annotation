@@ -1,3 +1,18 @@
+# 0.6.1
+
+Repairs of faults in 0.6.0. Update if you sync your vault. Tested on the desktop and in phone emulation, on Obsidian 1.16.2.
+
+- **A change went to the wrong note.** A sync put a conflict copy of a region note beside the note. When you dragged the region again, the new shape was written in the copy. Now the change goes to the region that you selected. This also works after you rename the note, and for a region that you made with **Duplicate**.
+- **Undo of a delete did not work after a conflict copy came.** Now the note comes back.
+- If regions have the same shape and you selected none of them, the first drag moves nothing. It selects one, and a message says so. If a region note is away and only a copy of it is there, the plugin writes nothing and says why.
+- **A held Enter key chose something that you did not see.** In the list of broken regions, it wrote the first picture in the note. In **Insert in…**, it added the region many times. On **Open note**, it wrote empty lines in the note. Now a key that you hold acts once.
+- **A double click on "Insert in <note>" added the region two times.** Now a double click on a button acts once. On **Undo**, **Redo** and the zoom buttons, each click is still one step.
+- **A sync took the keyboard focus** from a button in the editor or in the list. Now the focus stays, and the region stays selected.
+
+Look for changes that went to the wrong note: find the notes with "conflict" in their names in your region folder, and compare their shapes with the first notes.
+
+Region notes and `Image Annotation/index.json` keep their format.
+
 # 0.6.0
 
 Know when a picture changed under its regions. Tested on the desktop and in phone emulation, on Obsidian 1.16.2.

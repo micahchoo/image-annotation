@@ -1,10 +1,12 @@
-import { FuzzySuggestModal, ItemView, Scope, setIcon, setTooltip, TFile, type App, type WorkspaceLeaf } from 'obsidian';
+import { ItemView, Scope, setIcon, setTooltip, TFile, type App, type WorkspaceLeaf } from 'obsidian';
 import type ImageAnnotationPlugin from './main';
 import type { BrokenRegion, Geometry, NoteChange } from './types';
 import { addressOf } from './picture-read';
 import { counted, RepairPlan, type Card, type Proposal } from './repairs';
 import { geometryToSvgPoints } from './geometry';
 import { isImage } from './image-paths';
+import { onePress, STEPS_ATTRIBUTE } from './one-press';
+import { OnePressPicker } from './one-press-picker';
 import { excerpt, formatShape, titleOf } from './region-note';
 import { UNDO_KEYS, wayOf, type Way } from './region-editor';
 
@@ -17,7 +19,7 @@ const UNWATCHED = 10;
 const STILL = 500;
 let named = 0;
 
-class ImagePicker extends FuzzySuggestModal<TFile> {
+class ImagePicker extends OnePressPicker<TFile> {
   constructor(app: App, private readonly files: TFile[], private readonly choose: (file: TFile) => void) { super(app); this.setPlaceholder('Which image is it?'); }
   getItems() { return this.files; }
   getItemText(file: TFile) { return file.path; }
@@ -42,7 +44,7 @@ export class RepairView extends ItemView {
   private ways!: Record<Way, HTMLButtonElement>;
 
   constructor(leaf: WorkspaceLeaf, private readonly plugin: ImageAnnotationPlugin) {
-    super(leaf);
+    super(leaf); onePress(this.contentEl);
     this.scope = new Scope(this.app.scope);
     this.scope.register(null, null, (event) => {
       const way = wayOf(event);
@@ -60,7 +62,7 @@ export class RepairView extends ItemView {
     const bar = this.contentEl.createDiv({ cls: 'ia-repair__bar' });
     this.summary = bar.createDiv({ cls: 'ia-repair__summary' });
     this.all = this.button(bar, '', () => void this.repairSure(), 'mod-cta');
-    const button = (way: Way, icon: string) => { const el = bar.createEl('button', { cls: 'clickable-icon' }); setIcon(el, icon); el.addEventListener('click', () => void this.step(way)); return el; };
+    const button = (way: Way, icon: string) => { const el = bar.createEl('button', { cls: 'clickable-icon', attr: { [STEPS_ATTRIBUTE]: '' } }); setIcon(el, icon); el.addEventListener('click', () => void this.step(way)); return el; };
     this.ways = { undo: button('undo', 'undo-2'), redo: button('redo', 'redo-2') };
     this.status = bar.createDiv({ cls: 'ia-repair__status', attr: { role: 'status', 'aria-live': 'polite' } });
     this.list = this.contentEl.createDiv({ cls: 'ia-repair__list' });
@@ -152,7 +154,7 @@ export class RepairView extends ItemView {
     const drawn = JSON.stringify([card.regions.map(({ notePath, found }) => [notePath, found]), face.rows, proposals, proposals.map(({ image }) => image && this.plugin.resourceUrl(image))]);
     face.card = card;
     if (face.isOpen && face.drawn === drawn) return;
-    const { el } = face, focused = el.contains(el.ownerDocument.activeElement) ? (el.ownerDocument.activeElement as HTMLElement).dataset.act : undefined;
+    const { el } = face, had = el.contains(el.ownerDocument.activeElement), focused = had && (el.ownerDocument.activeElement as HTMLElement).dataset.act;
     face.drawn = drawn; face.isOpen = true; face.says = undefined; this.movedAt = performance.now();
     el.empty(); el.removeClass('is-done');
     this.title(face); el.createEl('p', { text: card.reason });
@@ -162,7 +164,7 @@ export class RepairView extends ItemView {
     if (card.fault === 'image' || card.fault === 'link') this.button(el, proposals.length ? 'Choose another image…' : 'Choose an image…', () => this.choose(face)).dataset.act = 'choose';
     if (card.change) this.button(el, 'Open in the editor', () => this.plugin.openRegion(card.regions[0].id)).dataset.act = 'editor';
     this.rows(face);
-    if (focused) (el.querySelector<HTMLElement>(`[data-act="${CSS.escape(focused)}"]`) ?? el).focus({ preventScroll: true });
+    if (had) ((focused && el.querySelector<HTMLElement>(`[data-act="${CSS.escape(focused)}"]`)) || el).focus({ preventScroll: true });
   }
 
   /** The card is named by its heading. An aria-label would show as a tooltip in Obsidian. */
@@ -210,12 +212,15 @@ export class RepairView extends ItemView {
     for (const region of card.regions.slice(0, face.rows)) {
       const row = list.createDiv({ cls: 'ia-repair__row' });
       if (region.fault === 'hidden') row.createSpan({ text: region.notePath });
-      else this.button(row, titleOf(region.notePath), () => this.plugin.run(() => this.app.workspace.openLinkText(region.notePath, '', 'tab')), 'ia-repair__note').setAttribute('aria-label', `Open the note “${titleOf(region.notePath)}”`);
+      else {
+        const open = this.button(row, titleOf(region.notePath), () => this.plugin.run(() => this.app.workspace.openLinkText(region.notePath, '', 'tab')), 'ia-repair__note');
+        open.setAttribute('aria-label', `Open the note “${titleOf(region.notePath)}”`); open.dataset.act = `note ${region.notePath}`;
+      }
       const words = row.createDiv({ cls: 'ia-repair__words' });
       void this.wordsOf(region).then((text) => { words.setText(text || 'Nothing written in it.'); words.toggleClass('is-empty', !text); }, () => undefined);
     }
     const left = card.regions.length - face.rows;
-    if (left > 0) this.button(el, `Show ${Math.min(50, left)} more of ${left} regions`, () => { face.rows += 50; void this.draw(); });
+    if (left > 0) this.button(el, `Show ${Math.min(50, left)} more of ${left} regions`, () => { face.rows += 50; void this.draw(); }).dataset.act = 'rows';
   }
   private async wordsOf({ notePath, fault }: BrokenRegion) {
     if (fault === 'hidden') return excerpt(await this.app.vault.adapter.read(notePath));
@@ -256,7 +261,9 @@ export class RepairView extends ItemView {
     this.busy = true; this.contentEl.addClass('is-busy');
     let done = 0;
     const repaired = new Set<Card>();
-    const write = async (region: BrokenRegion, { edit, image }: Proposal): Promise<NoteChange> => {
+    const write = async (shown: BrokenRegion, { edit, image }: Proposal): Promise<NoteChange> => {
+      // The note is what the owner saw. Its region_id can be another one since, when a copy of it came.
+      const region = { ...shown, id: store.regionAt(shown.notePath)?.id ?? shown.id };
       if (++done % 50 === 0) this.status.setText(`Repairing ${done} of ${total}…`);
       if (edit === 'show') return store.showHidden(region.notePath);
       if (change && !pictures!.isAt(change.path, change.now.hash)) throw new Error(`“${titleOf(region.notePath)}”: its picture changed again`);
