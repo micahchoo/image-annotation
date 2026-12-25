@@ -1,3 +1,29 @@
+# 0.9.0
+
+Find a region by what it looks like. Tested on the desktop and in phone emulation, on Obsidian 1.16.2. Not tested on a phone or with a real screen reader.
+
+- **Browse image regions** now opens a tab with a crop of each region, the newest first. Before, it was a list of names, and it ended after 100 regions.
+- Select a crop to open that region in the editor, close up. Right-click it, or press and hold it on a phone, for more: open its note, insert it in a note, or show only the regions of the same image, source note or tag.
+- The search finds words in the name, the image name, the source note, the tags and the text of a region. Before, it found only names.
+- You can group the regions by image or by source note. With **Filter…**, you see only one image, one source note or one tag. You can use more than one filter.
+- You can do all of it with keys. Type words and press Enter to open the first region, as before. The arrow keys go from crop to crop.
+- A region that cannot be shown is there too, with the reason. Select it to repair it.
+- When a sync brings regions, the ones that you look at stay in their place. The words, the order, the filters and the place are still there after Obsidian starts again.
+- With 2,000 regions on 300 images, the tab opened in 0.04 seconds on our test computer, and the crops of the first screen were there after 2 seconds. Some of these images had 280 million pixels.
+- Fixed: when a finger dragged a region and rested, and the view changed its size under it, the region did not follow the finger.
+- Fixed: after Obsidian started again, the regions of an image could be in another order in the editor. They are now in the order in which you made them. While an image is open, a region that a sync brings goes last, so that the list does not move under your pointer.
+
+Limits:
+
+- A region on an SVG file that has no width and height of its own has an empty card in this tab. The note and the editor show it.
+- When you rename an image or a source note that you use as a filter, the tab shows no regions. Remove the filter and choose it again.
+- The crops are not kept on the device. They are made again when you open the tab again.
+- On a phone, a region on an image with more than 50 million pixels has no crop in this tab. Its name is there, and you can open it.
+- While the tab opens very large images, Obsidian uses more memory. In our test it was 0.9 GB before and 2.7 GB at most. Obsidian kept 0.3 GB of it after the tab was closed.
+- If you put another tab beside the editor while a finger drags a region, the drag ends and the region stays where it was.
+
+Region notes keep their format.
+
 # 0.8.0
 
 Zoom deep into large scans, and always know where you are. Tested on the desktop and in phone emulation, on Obsidian 1.16.2. Not tested on a phone.

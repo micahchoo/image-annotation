@@ -482,8 +482,12 @@ export function mountRegionEditor(container: HTMLElement, options: RegionEditorO
     if (isKeyed) askForName(polygonOf(geometry.points, options.source)); else askForName(geometry, { isPointed: true });
   };
 
+  /** The place of each region that this editor has shown. What is under the pointer stays there when a sync brings an older region: that one goes last until the image is opened again. */
+  const places = new Map(regions.map(({ id }, at) => [id, at]));
+  const inPlace = (all: readonly Region[]) => { for (const { id } of [...regions, ...all]) if (!places.has(id)) places.set(id, places.size); return [...all].sort((a, b) => places.get(a.id)! - places.get(b.id)!); };
   /** Takes the regions as the plugin now reads them, keeping the selection when it still exists. */
-  const applyRegions = (next: Region[]) => {
+  const applyRegions = (given: Region[]) => {
+    const next = inPlace(given);
     if (JSON.stringify(next) === JSON.stringify(regions)) return;
     regions.splice(0, regions.length, ...next);
     renderAll(); finished?.look(); numbers?.look();
@@ -1367,7 +1371,9 @@ export function mountRegionEditor(container: HTMLElement, options: RegionEditorO
   /** The region drawn on top at a point: the one the owner sees there. */
   const topmostAt = (point: Point) => { const top = stacked().reverse().find((region) => geometryContains(region.geometry, point)); return top && meantBy(top, point).region; };
   /** What the finger that is down does. `undo` takes it back when a second finger lands. */
-  let stroke: { move(event: PointerEvent): void; end(event: PointerEvent): void; undo(): void } | undefined;
+  let stroke: { move(event: PointerEvent): void; end(event: PointerEvent): void; undo(): void; /** It moves the image itself. */ isPan?: true } | undefined;
+  /** Where that finger is. When the view moves and the finger rests, another part of the image is under it. */
+  let fingerAt: PointerEvent | undefined;
   /** Moves the zoomed image under the finger. `tap` runs when the finger did not travel. */
   const panStroke = (event: PointerEvent, tap?: () => void) => {
     const start = { x: event.clientX, y: event.clientY }, scroll = { left: viewport.scrollLeft, top: viewport.scrollTop };
@@ -1381,6 +1387,7 @@ export function mountRegionEditor(container: HTMLElement, options: RegionEditorO
       },
       end: () => { if (!moved) tap?.(); },
       undo: () => undefined,
+      isPan: true as const,
     };
   };
   /** A finger on the image while the keyboard has begun a rectangle, or while a copy waits for its place: it shows the place. */
@@ -1458,12 +1465,13 @@ export function mountRegionEditor(container: HTMLElement, options: RegionEditorO
       if (question?.el.contains(event.target as Node)) return;
       endRename?.(true);
       if (saving) return;
+      fingerAt = event;
       if (namer || numbers) stroke = panStroke(event);
       else if (corner || carried) stroke = placeStroke(event);
       else if (mode === 'select') stroke = selectStroke(event);
       else if (stage.contains(event.target as Node)) stroke = mode === 'rect' ? rectStroke(event) : polygonStroke(event);
     },
-    move(event) { stroke?.move(event); },
+    move(event) { fingerAt = event; stroke?.move(event); },
     end(event) { const ended = stroke; stroke = undefined; ended?.end(event); },
     cancel() { const undone = stroke; stroke = undefined; undone?.undo(); },
     pinchStart(centre) { pinch = { point: unboundedPoint(new MouseEvent('pinch', { clientX: centre.x, clientY: centre.y })), zoom: sight.zoom }; },
@@ -1476,7 +1484,7 @@ export function mountRegionEditor(container: HTMLElement, options: RegionEditorO
   /** What waits until the editor has a size. */
   let whenSeen: (() => void) | undefined;
   const whenResized = () => {
-    inViewNow = undefined; const isOwn = !!(lostView || (follow && sight.zoom > 1)); if (!isOwn) sight.resized(); giveViewBack(); showFollowed(); if (isOwn && !lostView) sight.settled(); else showZoom();
+    inViewNow = undefined; const isOwn = !!(lostView || (follow && sight.zoom > 1)); if (!isOwn) sight.resized(); giveViewBack(); showFollowed(); if (isOwn && !lostView) sight.settled(); else showZoom(); followPointer();
     if (viewport.clientWidth) { const act = whenSeen; whenSeen = undefined; act?.(); }
     // A tab gets its size after it opens, and what was put back in it has a field by then.
     const field = namer ?? numbers?.box; if (field && !touch && !finished?.isPointed) { keepSight(); putInView(field); }
@@ -1582,10 +1590,13 @@ export function mountRegionEditor(container: HTMLElement, options: RegionEditorO
   listen(viewport, 'mousedown', ((event: MouseEvent) => { if (event.button === 1 && sight.zoom > 1) event.preventDefault(); }) as EventListener);
   // The press that finishes a polygon opens the name field; the browser would then move the focus to the image.
   listen(stage, 'mousedown', (event) => { const field = namer ?? numbers?.box; if (field && !field.contains(event.target as Node)) event.preventDefault(); });
-  /** Where the mouse is. The image can move under it, by a wheel, while a shape is drawn or dragged. A finger or a pen has a stroke of its own, and a mouse that rests has no part in it. */
+  /** Where the mouse is. The image can move under it, by a wheel, while a shape is drawn or dragged. A finger or a pen has a stroke and a place of its own, and a mouse that rests has no part in it. */
   let pointed: PointerEvent | undefined;
   listen(viewport, 'pointerdown', ((event: PointerEvent) => { if (isTouch(event)) pointed = undefined; }) as EventListener, { capture: true });
-  const followPointer = () => { if (pointed && (drag?.moved || drawingStart || isPlacing)) pointerMoved(pointed); };
+  const followPointer = () => {
+    if (stroke) { if (fingerAt && !stroke.isPan) stroke.move(fingerAt); return; }
+    if (pointed && (drag?.moved || drawingStart || isPlacing)) pointerMoved(pointed);
+  };
   const pointerMoved = (event: PointerEvent) => {
     pointed = event;
     if (drag) { moveDrag(event); return; }

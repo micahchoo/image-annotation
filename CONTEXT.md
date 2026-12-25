@@ -27,6 +27,13 @@ It is how the owner says something different about the same part of a picture.
 **Editor.** The tab where the owner draws, changes and lists the regions of one
 image.
 
+**Wall of regions.** The tab that shows every region by its crop, for an owner
+who knows what a region looks like and not its name. The owner reads “Image
+regions”; the command is **Browse image regions**.
+
+**Filter.** What limits the wall to one image, one source note or one tag. In
+code, a limit.
+
 **Whole image.** The zoom at which all of the image is in view. In code, zoom 1.
 
 **100%.** One pixel of the image is one pixel of the screen. The owner reads

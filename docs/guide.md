@@ -43,9 +43,34 @@ When it cannot tell, `source` stays empty. Fill it in yourself; the property fie
 
 Local copies saved before version 0.2 are named with a hash, so rule 3 cannot read them.
 
+## Find a region again
+
+Run **Image Annotation: Browse image regions**. A tab opens with a crop of each region, the newest first. Below each crop are the region's name and its image.
+
+| To do this | Do this |
+| --- | --- |
+| Open a region in the editor | Select its crop |
+| Open its note, or insert it in a note | Right-click the crop. On a phone, press and hold it |
+| Find words | Type them in the search field. Each word can be in the name, the image name, the source note, a tag or the text |
+| Put the regions in groups | Select **By image** or **By source note**. The title of a group opens its image or its note |
+| See only one image, source note or tag | Select **Filter…**, or right-click a crop and select **Show only** |
+| Take a filter away | Select it beside **Filter…** |
+
+When you search, a region with the words in its name comes first. If only the text has the words, you see that part of the text below the crop.
+A filter on a tag also shows the tags below it: `#body` shows `#body/hand` too. With two filters, you see the regions that fit both.
+
+**With keys:** type words and press Enter to open the first region. Press Down to go to the crops, and use the arrow keys, Page Up, Page Down, Home and End. Enter opens a region. Ctrl+F (Cmd+F on a Mac) goes to the search field, and Esc empties it.
+
+**A region that cannot be shown** has an icon and the reason in place of its crop. Select it to go to its repair. If you know that an image is damaged, replace its file, and the crops come back. An exception is an SVG file that has no width and height of its own: its regions have an empty card here. The note and the editor show them.
+
+When a sync brings or deletes regions, what you look at stays in its place. For half a second after such a change, a click does nothing, so that you do not open another region by mistake.
+The tab remembers the words, the order, the filters and the place, also after Obsidian starts again.
+
+The crops are made while you look, and are not kept on the device. A crop on a very large scan can take a second. On a phone, an image with more than 50 million pixels is not opened for this tab; you see the name, and you can open the region.
+
 ## Edit a region
 
-Run **Image Annotation: Browse image regions** and choose a region, or select the button on its crop.
+[Find the region](#find-a-region-again) and select it, or select the button on its crop.
 The editor opens in a tab with the region selected.
 
 - To change the shape, drag the region or one of its handles. When you release the pointer, the editor writes the change to the note, and the line below the image says “Saved”. For an exact edge, use [the arrow keys or numbers](#draw-and-change-regions-with-keys).

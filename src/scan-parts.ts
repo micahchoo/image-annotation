@@ -1,5 +1,6 @@
 import type { Size } from './pixels';
 import type { Box } from './sight';
+import { threadOf } from './thread';
 
 /**
  * Pixels of an image above which the browser's own way is too slow. It keeps a decoded image only up to a size, and opens
@@ -45,25 +46,15 @@ export function cutFor(view: Box, size: Size, scale: number, coarse: number, hav
  * The work of the other thread. The whole file is opened, and a canvas cuts it: where a photo's file says that it is turned
  * (EXIF 6 and 8), Chromium's `createImageBitmap` cuts the part at another place, from the file and also from the opened image.
  */
-const WORK = `onmessage=async({data:{id,blob,cut:{x,y,width,height,level}}})=>{let whole;try{whole=await createImageBitmap(blob);const wide=Math.max(1,Math.round(width*level)),high=Math.max(1,Math.round(height*level)),canvas=new OffscreenCanvas(wide,high),context=canvas.getContext('2d');if(!context)throw new Error('no drawing area');context.imageSmoothingQuality='high';context.drawImage(whole,x,y,width,height,0,0,wide,high);const part=canvas.transferToImageBitmap();postMessage({id,part},[part])}catch(error){postMessage({id,problem:String(error&&error.message||error)})}finally{whole&&whole.close()}}`;
+const WORK = `const act=async({blob,cut:{x,y,width,height,level}})=>{let whole;try{whole=await createImageBitmap(blob);const wide=Math.max(1,Math.round(width*level)),high=Math.max(1,Math.round(height*level)),canvas=new OffscreenCanvas(wide,high),context=canvas.getContext('2d');if(!context)throw new Error('no drawing area');context.imageSmoothingQuality='high';context.drawImage(whole,x,y,width,height,0,0,wide,high);const part=canvas.transferToImageBitmap();return [part,[part]]}finally{whole&&whole.close()}}`;
 
-/** Opens the file of an image in a thread of its own, one part after the other, so that the page never stands still for it. */
+/** Opens the file of an image in a thread of its own, one part after the other. */
 export async function openerOf(url: string): Promise<Opener> {
   // The address leads to a file of the vault. `requestUrl` is for the network and does not know it.
   const answer = await activeWindow.fetch(url);
   if (!answer.ok) throw new Error('The file could not be read.');
-  const blob = await answer.blob(), address = URL.createObjectURL(new Blob([WORK], { type: 'text/javascript' })), worker = new Worker(address);
-  const asked = new Map<number, { done: (part: ImageBitmap) => void; failed: (error: Error) => void }>(); let next = 0;
-  const fail = (message: string) => { for (const { failed } of asked.values()) failed(new Error(message)); asked.clear(); };
-  worker.onmessage = ({ data }: MessageEvent<{ id: number; part?: ImageBitmap; problem?: string }>) => {
-    const waits = asked.get(data.id); asked.delete(data.id);
-    if (!waits) data.part?.close(); else if (data.part) waits.done(data.part); else waits.failed(new Error(data.problem));
-  };
-  worker.onerror = (event) => { event.preventDefault(); fail(event.message || 'The thread ended.'); };
-  return {
-    open: (cut) => new Promise((done, failed) => { const id = ++next; asked.set(id, { done, failed }); worker.postMessage({ id, blob, cut }); }),
-    close() { worker.terminate(); URL.revokeObjectURL(address); fail('closed'); },
-  };
+  const blob = await answer.blob(), thread = threadOf(WORK);
+  return { open: (cut) => thread.ask<ImageBitmap>({ blob, cut }), close: () => thread.end() };
 }
 
 export interface ScanOptions {

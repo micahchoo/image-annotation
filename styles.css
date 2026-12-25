@@ -240,3 +240,57 @@
 .is-phone .ia-repair__card { scroll-margin-top: 150px; }
 @media (max-height: 500px) { .is-phone .ia-repair__bar { position: static; } .is-phone .ia-repair__card { scroll-margin-top: 8px; } }
 .is-phone .ia-repair__summary { flex-basis: 100%; }
+
+/* The wall of all regions. */
+.workspace-leaf-content .ia-wall { display: flex; flex-direction: column; gap: 8px; padding: var(--size-4-3) 0 0; overflow: hidden; }
+.ia-wall [hidden] { display: none; }
+.ia-wall__bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-inline: var(--size-4-4); }
+.ia-wall__search { flex: 1 1 240px; min-width: 0; max-width: 480px; }
+.ia-wall__chips { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
+.ia-wall .ia-wall__chip { display: flex; align-items: center; gap: 4px; max-width: 220px; padding-inline: 8px; border-radius: var(--radius-l); background: var(--background-modifier-hover); box-shadow: none; }
+.ia-wall__chip-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ia-wall__chip-icon { display: flex; flex: none; --icon-size: var(--icon-xs); color: var(--text-muted); }
+/* On a line of its own, of one height: its words change by themselves, and must not move the buttons. */
+.ia-wall__status { flex: 1 0 100%; min-width: 0; min-height: 1.5em; line-height: 1.5; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: end; font-size: var(--font-ui-small); color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.ia-wall__scroller { position: relative; flex: 1; min-height: 0; overflow: hidden auto; overflow-anchor: none; padding: 4px var(--size-4-4) var(--size-4-4); }
+.ia-wall__scroller:focus { outline: none; }
+.ia-wall__canvas { position: relative; }
+.ia-wall__rows { position: absolute; inset-inline: 0; display: grid; grid-template-columns: repeat(var(--ia-columns, 1), minmax(0, 1fr)); gap: 12px; row-gap: 0; }
+/* The card and the heading from which the sizes are read. The width of this card is the least that a card has. */
+.ia-wall__probe { display: block; visibility: hidden; inset: 0 var(--size-4-4) auto; pointer-events: none; }
+.ia-wall__probe .ia-wall__card { width: 148px; }
+.ia-wall .ia-wall__card { display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 0; height: auto; min-width: 0; margin: 0 0 12px; padding: 4px; border-radius: var(--radius-m); background: none; box-shadow: none; text-align: start; font-weight: normal; cursor: pointer; }
+/* Obsidian's tooltip stays on the screen when its card goes. The browser's own does not. */
+.ia-wall__card { --no-tooltip: true; }
+.ia-wall .ia-wall__card:hover { background: var(--background-modifier-hover); }
+.ia-wall__crop { height: 112px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; overflow: hidden; border-radius: var(--radius-s); background: var(--background-secondary); }
+.ia-wall__crop img { width: 100%; height: 100%; object-fit: contain; border-radius: 0; -webkit-touch-callout: none; }
+.ia-wall__none { --icon-size: var(--icon-l); color: var(--text-faint); line-height: 0; }
+.ia-wall__card.is-broken .ia-wall__none { color: var(--text-error); }
+.ia-wall__why { padding-inline: 6px; text-align: center; white-space: normal; font-size: var(--font-ui-smaller); line-height: 1.2; color: var(--text-muted); }
+.ia-wall__title, .ia-wall__sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.4; }
+.ia-wall__title { margin-top: 4px; font-size: var(--font-ui-small); color: var(--text-normal); }
+.ia-wall__sub { font-size: var(--font-ui-smaller); color: var(--text-muted); }
+.ia-wall .ia-wall__heading { grid-column: 1 / -1; display: flex; align-items: baseline; gap: 8px; height: 36px; margin: 0; padding: 8px 4px 0; font-size: var(--font-ui-medium); line-height: 28px; font-weight: var(--font-semibold); overflow: hidden; }
+.ia-wall .ia-wall__heading button { display: block; height: auto; min-width: 0; padding: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: inherit; background: none; box-shadow: none; font: inherit; color: inherit; cursor: pointer; }
+.ia-wall .ia-wall__heading button:hover { text-decoration: underline; }
+.ia-wall__count { font-size: var(--font-ui-small); font-weight: normal; color: var(--text-muted); }
+.ia-wall__nothing { padding: var(--size-4-8) 0; text-align: center; color: var(--text-muted); }
+.ia-wall button:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: -1px; }
+.is-mobile .ia-wall :is(.ia-wall__search, .ia-wall__order, .ia-wall__filter, .ia-wall__chip, .ia-wall__nothing button) { min-height: 44px; }
+.is-mobile .ia-wall .ia-wall__heading { height: 48px; padding-top: 0; }
+.is-mobile .ia-wall .ia-wall__heading button { min-width: 44px; min-height: 44px; }
+.is-mobile .ia-wall__card { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+/* A phone shows three crops beside each other, as its own picture album does. */
+.is-phone .ia-wall__bar, .is-phone .ia-wall__scroller { padding-inline: var(--size-4-2); }
+.is-phone .ia-wall__search { flex-basis: 100%; max-width: none; }
+/* Beside the buttons, which are higher than its two lines. */
+.is-phone .ia-wall__status { flex: 1 1 90px; white-space: normal; line-height: 1.3; }
+.is-phone .ia-wall__rows { gap: 4px; row-gap: 0; }
+.is-phone .ia-wall__probe { inset-inline: var(--size-4-2); }
+.is-phone .ia-wall__probe .ia-wall__card { width: 112px; }
+.is-phone .ia-wall .ia-wall__card { margin-bottom: 6px; padding: 2px; }
+.is-phone .ia-wall__crop { height: 96px; }
+.is-phone .ia-wall__scroller { padding-bottom: calc(var(--view-bottom-spacing, 0px) + var(--size-4-4)); }
+@media (max-height: 500px) { .is-phone .ia-wall__search { flex: 1 1 160px; } }
+@media (forced-colors: active) { .ia-wall__card.is-broken .ia-wall__none { color: CanvasText; } }

@@ -11,6 +11,16 @@ async function loaded(notes: Record<string, string>) {
 }
 
 describe('reading regions from notes', () => {
+  it('gives the regions in the order in which they were made, also after a start, a rename and a note that came back', async () => {
+    const notes = { 'Regions/Zebra stripes.md': eyes.replace('r-1', 'r-mb1a-1'), 'Regions/Ant.md': eyes.replace('r-1', 'r-mb1c-3'), 'Regions/Middle one.md': eyes.replace('r-1', 'r-mb1b-2') };
+    const fake = fakeApp(notes), store = new RegionStore(fake.app as never, () => 'Regions'); await store.load();
+    const names = () => store.allRegions().map(({ title }) => title);
+    expect(names()).toEqual(['Zebra stripes', 'Middle one', 'Ant']);
+    await store.rename('r-mb1b-2', 'B'); expect(names()).toEqual(['Zebra stripes', 'B', 'Ant']);
+    const kept = await store.remove('r-mb1a-1'); expect(names()).toEqual(['B', 'Ant']);
+    await store.restore(kept); expect(names()).toEqual(['Zebra stripes', 'B', 'Ant']);
+    const next = new RegionStore(fake.app as never, () => 'Regions'); await next.load(); expect(next.allRegions().map(({ title }) => title)).toEqual(names());
+  });
   it('finds region notes in any folder, and nothing else', async () => {
     const { store } = await loaded({ 'Regions/Eyes.md': eyes, 'Elsewhere/Lips.md': eyes.replace('r-1', 'r-2'), 'Essay.md': 'Just writing.' });
     expect(store.allRegions().map((r) => [r.id, r.title, r.source.path])).toEqual([['r-1', 'Eyes', 'Media/pic.jpg'], ['r-2', 'Lips', 'Media/pic.jpg']]);

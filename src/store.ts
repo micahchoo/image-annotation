@@ -43,11 +43,9 @@ export class Refused extends Error { constructor(reason: string, readonly retry 
  * file operations, so renames update links and deletions follow the owner's trash setting.
  */
 export class RegionStore {
-  /**
-   * In the order of the list. A region that goes leaves its place empty, so one that is renamed,
-   * reshaped or brought back stands where it was.
-   */
-  private regions = new Map<string, Region | undefined>();
+  private regions = new Map<string, Region>();
+  /** The same regions in the order of the list, until they change. */
+  private inOrder?: readonly Region[];
   private broken = new Map<string, BrokenRegion>();
   /** Which region each note path holds, readable or broken. */
   private idByPath = new Map<string, string>();
@@ -70,7 +68,7 @@ export class RegionStore {
 
   /** Reads every note's properties from Obsidian's cache. `index` is the text of the last index, which knows what broken notes held. */
   async load(index?: string): Promise<void> {
-    this.regions.clear(); this.broken.clear(); this.idByPath.clear(); this.held.clear(); this.snapshot = undefined;
+    this.regions.clear(); this.broken.clear(); this.idByPath.clear(); this.held.clear(); this.snapshot = this.inOrder = undefined;
     this.recall(index);
     const found: Array<{ file: TFile; region: Region | BrokenRegion }> = [], unread: TFile[] = [];
     for (const file of this.app.vault.getMarkdownFiles()) {
@@ -86,7 +84,11 @@ export class RegionStore {
     for (const { file, region } of found) await this.adopt(file, region);
   }
 
-  allRegions(): Region[] { return [...this.regions.values()].filter((region) => region !== undefined); }
+  /**
+   * In the order in which they were made, because a region_id begins with the time. The order in which Obsidian tells of
+   * the notes is another one after each start. An id also stays when a region is renamed, reshaped or brought back.
+   */
+  allRegions(): Region[] { return [...this.inOrder ??= [...this.regions.values()].sort((a, b) => (a.id < b.id ? -1 : 1))]; }
   /** Every region that cannot be shown now, with the reason. One whose image went away while Obsidian runs is still a region, but it is here too. */
   brokenRegions(): BrokenRegion[] {
     const away = this.allRegions().filter(({ source }) => !this.app.vault.getAbstractFileByPath(source.path)).map((region) => this.awayRegion(region)).filter((region) => region !== undefined);
@@ -601,7 +603,7 @@ export class RegionStore {
     const image = 'problem' in region ? region.imagePath : region.source.path;
     if (image && this.app.vault.getAbstractFileByPath(image)) this.here.add(image);
     this.idByPath.set(region.notePath, region.id);
-    this.snapshot = undefined;
+    this.snapshot = this.inOrder = undefined;
   }
 
   /** Keeps the link of a region that can be shown, to tell later if the owner changed it. True when it is another one. */
@@ -617,10 +619,10 @@ export class RegionStore {
     const id = this.idByPath.get(path);
     if (!id) return;
     this.idByPath.delete(path);
-    if (this.regions.get(id)?.notePath === path) this.regions.set(id, undefined);
+    if (this.regions.get(id)?.notePath === path) this.regions.delete(id);
     const broken = this.broken.get(id);
     if (broken?.notePath === path) { this.broken.delete(id); if (broken.holds && this.held.get(broken.holds) === path) this.held.delete(broken.holds); }
-    this.snapshot = undefined;
+    this.snapshot = this.inOrder = undefined;
   }
 
   private meant(ref: RegionRef) { const other = this.regions.get(ref.id) ?? this.broken.get(ref.id); return whichNote(ref, this.regionAt(ref.notePath), other, !!other && this.moved.get(other.notePath) === ref.id); }

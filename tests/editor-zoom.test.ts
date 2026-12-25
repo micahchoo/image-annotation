@@ -88,11 +88,16 @@ describe('a finger on a region that fills the view', () => {
   const finger = (type: string, x: number, y: number) => pointer(type, x, y, { pointerType: 'touch' });
   const big: Geometry = { type: 'rect', x: 0.1, y: 0.1, width: 0.8, height: 0.8 };
   it('moves the image, and the region stays', async () => { mount([region('Sheet', big)], { selectedId: 'Sheet' }); press('v'); handle.select('Sheet'); press('1'); const { left } = page; finger('pointerdown', 400, 300); finger('pointermove', 340, 300); finger('pointerup', 340, 300); await flush(); expect(page.left - left).toBe(60); expect(options.onUpdate).not.toHaveBeenCalled(); });
-  it('leaves the region with the finger when a mouse rests on the image and the view moves under them', async () => {
+  it('keeps the region under a finger that rests while the view moves, also when a mouse rests on the image', async () => {
     mount([region('Eye', { ...eye, width: 0.02 } as Geometry)]); handle.select('Eye'); press('z'); press('v'); pointer('pointermove', 700, 500, { buttons: 0 });
     const from = on(0.71, 0.21), wide = page.image.width; finger('pointerdown', ...from); finger('pointermove', from[0] - 50, from[1]); page.left += 90; scrolled(); finger('pointerup', from[0] - 50, from[1]); await flush();
-    const moved = vi.mocked(options.onUpdate!).mock.calls[0]![1] as { x: number; y: number }; expect(moved.x).toBeCloseTo(0.7 - 50 / wide, 4); expect(moved.y).toBeCloseTo(0.2, 4);
+    const moved = vi.mocked(options.onUpdate!).mock.calls[0]![1] as { x: number; y: number }; expect(moved.x).toBeCloseTo(0.7 + (90 - 50) / wide, 4); expect(moved.y).toBeCloseTo(0.2, 4);
   });
+  it('shows that at once, before the finger goes up, and also when only the size of the view changed', () => {
+    mount([region('Eye', { ...eye, width: 0.02 } as Geometry)]); handle.select('Eye'); press('z'); press('v'); const from = on(0.71, 0.21), at = () => Number(q('.region-editor__region').getAttribute('x')); finger('pointerdown', ...from); finger('pointermove', from[0] - 50, from[1]);
+    page.left += 90; scrolled(); expect(at()).toBeCloseTo(0.7 + 40 / page.image.width, 4); page.wide = 500; handle.resized(); const under = page.stage.getBoundingClientRect(); expect(at() + 0.01).toBeCloseTo((from[0] - 50 - under.left) / under.width, 3);
+  });
+  it('does not move the image again when its own scroll is reported', () => { mount([region('Eye', eye)]); press('v'); press('1'); const { left } = page; finger('pointerdown', 400, 300); finger('pointermove', 340, 300); scrolled(); scrolled(); expect(page.left - left).toBe(60); });
   it('still moves the region when its edge can be seen', async () => { mount([region('Sheet', big)], { selectedId: 'Sheet' }); press('v'); handle.select('Sheet'); const from = on(0.5, 0.5); finger('pointerdown', ...from); finger('pointermove', from[0] + 30, from[1]); finger('pointerup', from[0] + 30, from[1]); await flush(); expect(options.onUpdate).toHaveBeenCalledTimes(1); });
 });
 
@@ -119,4 +124,18 @@ it('watches its size with the window where it is, also after it moved to another
     mount(); const owner = vi.spyOn(q('.region-editor'), 'ownerDocument', 'get').mockReturnValue({ defaultView: { ResizeObserver: maker('second') } } as unknown as Document);
     moved(); owner.mockRestore(); expect(made).toEqual(['first', 'first ends', 'second']);
   } finally { delete proto.onWindowMigrated; window.ResizeObserver = own; }
+});
+
+describe('the rows of an open editor', () => {
+  const at = (id: string) => region(id, { type: 'rect', x: 0.1, y: 0.1, width: 0.2, height: 0.2 }), rows = () => [...host.querySelectorAll('.region-editor__item-title')].map((row) => row.textContent);
+  it('stay where they are when a sync brings an older region, and a region that comes back has its place', () => {
+    mount([at('b'), at('c')]); expect(rows()).toEqual(['b', 'c']);
+    handle.setRegions([at('a'), at('b'), at('c')]); expect(rows()).toEqual(['b', 'c', 'a']);
+    handle.setRegions([at('a'), at('c')]); expect(rows()).toEqual(['c', 'a']);
+    handle.setRegions([at('a'), at('b'), at('c')]); expect(rows()).toEqual(['b', 'c', 'a']);
+  });
+  it('give a region that was deleted here, and brought back, its place', async () => {
+    mount([at('a'), at('b')], { selectedId: 'a', onDelete: vi.fn(async () => 'Deleted.') }); q('.region-editor').focus(); press('Delete'); await flush(); await flush(); expect(rows()).toEqual(['b']);
+    handle.setRegions([at('b')]); handle.setRegions([at('a'), at('b')]); expect(rows()).toEqual(['a', 'b']);
+  });
 });

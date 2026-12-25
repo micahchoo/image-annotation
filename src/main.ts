@@ -11,6 +11,7 @@ import { ensureFolder } from './folders';
 import { RegionHistory } from './history';
 import { BrokenWatch } from './broken-watch';
 import { REPAIR_VIEW, RepairView } from './repair-view';
+import { BROWSE_VIEW, BrowseView } from './browse-view';
 import { counted } from './repairs';
 import { answersIn, Pictures, type Answers, type PictureChange } from './pictures';
 import { DeviceShelf } from './picture-shelf';
@@ -69,13 +70,14 @@ export default class ImageAnnotationPlugin extends Plugin implements CropHost {
   this.sign=this.addStatusBarItem();onePress(this.sign);this.sign.addClass('mod-clickable');this.sign.hide();this.registerDomEvent(this.sign,'click',()=>this.openRepair());
   this.watch=new BrokenWatch(this.app,this.store,fresh=>this.tellBroken(fresh),unseen=>this.showSigns({broken:unseen}));
   this.registerView(REPAIR_VIEW,leaf=>new RepairView(leaf,this));
+  this.registerView(BROWSE_VIEW,leaf=>new BrowseView(leaf,this));
   this.addCommand({id:'repair-regions',name:'Repair image regions',callback:()=>this.openRepair()});
   const settingsTab=new SettingsTab(this.app,this);this.addSettingTab(settingsTab);
   keepFoldersFresh(this.app,settingsTab,ref=>this.registerEvent(ref));
   this.registerView(EDITOR_VIEW,leaf=>new ImageEditorView(leaf,this));
   this.registerEvent(this.app.workspace.on('active-leaf-change',leaf=>{if(leaf?.view instanceof MarkdownView){this.recentNotes=[leaf,...this.recentNotes.filter(other=>other!==leaf)].slice(0,20);this.detailsChanged();}}));
   this.addCommand({id:'annotate-image',name:'Annotate an image',callback:()=>this.chooseImage()});
-  this.addCommand({id:'browse-regions',name:'Browse image regions',callback:()=>this.chooseRegion()});
+  this.addCommand({id:'browse-regions',name:'Browse image regions',callback:()=>this.browse()});
   this.addCommand({id:'insert-region',name:'Insert image region',editorCallback:(editor,view)=>{
    const regions=this.store.allRegions();if(!regions.length){new Notice('There are no regions yet. Annotate an image first.');return;}
    new Picker(this.app,regions,r=>`${r.title} · ${nameOf(r.source.articlePath??r.source.path)}`,r=>this.placeEmbed(editor,this.embedText(r,view.file?.path)),'Choose a region to insert').open();
@@ -231,7 +233,8 @@ export default class ImageAnnotationPlugin extends Plugin implements CropHost {
   for(const editor of this.editors())editor.refresh();
   this.redrawList();
  }
- private redrawList(){for(const {view} of this.app.workspace.getLeavesOfType(REPAIR_VIEW))if(view instanceof RepairView)view.refresh();}
+ /** The list of regions to repair, and the wall of all regions. */
+ private redrawList(){for(const type of [REPAIR_VIEW,BROWSE_VIEW])for(const {view} of this.app.workspace.getLeavesOfType(type))if(view instanceof RepairView||view instanceof BrowseView)view.refresh();}
  private tellDropped(gone:ReadonlyArray<{path:string;draft:Draft}>){
   const what=gone.map(({path,draft:{name,rename}})=>`${name??rename?.name?`“${name??rename?.name}” on `:''}“${nameOf(path)}”`).join(', ');
   new Notice(`This device keeps the last 100 things that you began and did not save. The oldest ended now: ${what}.`,10000);
@@ -360,10 +363,14 @@ export default class ImageAnnotationPlugin extends Plugin implements CropHost {
   if(!images.length){new Notice('Open a note containing images, or add an image to your vault.');return;}
   new Picker(this.app,images,i=>`${i.articlePath?'This note · ':''}${i.label}`,i=>this.run(()=>this.openImage(i)),'Choose an image to annotate').open();
  });}
- chooseRegion(){
-  const regions=this.store.allRegions();if(!regions.length){this.chooseImage();return;}
-  new Picker(this.app,regions,r=>`${r.title} · ${nameOf(r.source.articlePath??r.source.path)}`,r=>this.openRegion(r.id),'Choose a region').open();
- }
+ /** Opens the wall of all regions, or brings its tab forward as it was left. */
+ browse(){this.run(async()=>{
+  if(this.isReady&&!this.store.allRegions().length&&!this.store.brokenRegions().length){this.chooseImage();return;}
+  const open=this.app.workspace.getLeavesOfType(BROWSE_VIEW)[0],leaf=open??this.app.workspace.getLeaf('tab');
+  if(!open)await leaf.setViewState({type:BROWSE_VIEW,active:true});
+  await this.app.workspace.revealLeaf(leaf);this.app.workspace.setActiveLeaf(leaf);
+  if(leaf.view instanceof BrowseView)leaf.view.begin();
+ });}
  private async cleanupProgress<T>(action:(options:MediaCleanupOptions)=>Promise<T>):Promise<T>{
   const modal=new CleanupProgressModal(this);this.track(modal);
   try{return await action({signal:modal.controller.signal,onProgress:(done,total)=>modal.progress(done,total)});}
