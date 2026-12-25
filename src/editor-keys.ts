@@ -27,7 +27,10 @@ export const KEY_TABLE: Array<{ title: string; keys: Array<[keys: string, does: 
     ['Esc', 'Discard the drawing, or keep the old name'],
     ['Ctrl+Z', 'Undo. While you draw, take back the last point or corner'],
     ['Ctrl+Shift+Z or Ctrl+Y', 'Redo'],
-    ['+ / − / 0', 'Zoom in, zoom out, fit the image'],
+    ['+ / −', 'Zoom in, zoom out'],
+    ['0', 'See the whole image. Again: go back'],
+    ['1', 'See the image at 100%, one pixel for one. Again: go back'],
+    ['Z', 'See the selected region close up, at 200% or less. Again: go back'],
     ['?', 'Show this table'],
   ] },
   { title: 'While you draw', keys: [

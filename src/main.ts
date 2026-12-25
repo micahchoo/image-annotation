@@ -127,7 +127,9 @@ export default class ImageAnnotationPlugin extends Plugin implements CropHost {
     if(await this.store.imageChanged(file.path)){this.regionsChanged();return;}if(this.store.usesImage(file.path))this.indexChanged();this.redrawList();
    })));
    this.registerEvent(this.app.vault.on('delete',file=>{if(file instanceof TFile&&isImage(file.path)){this.store.imageRemoved(file);this.imagesChanged(file.path);this.redrawList();}if(this.store.noteRemoved(file.path))this.regionsChanged(file.path);}));
-   this.registerEvent(this.app.vault.on('rename',(file,oldPath)=>this.run(async()=>{if(!(file instanceof TFile))return;this.watch.renamed(oldPath,file.path);this.pictures?.renamed(oldPath,file.path);this.drafts.renamed(oldPath,file.path);if(isImage(oldPath)||isImage(file.path))this.redrawList();const used=this.store.fileRenamed(oldPath,file.path);if(await this.store.noteRenamed(file,oldPath)||used)this.regionsChanged(used?undefined:file.path);})));
+   this.registerEvent(this.app.vault.on('rename',(file,oldPath)=>this.run(async()=>{if(!(file instanceof TFile))return;this.watch.renamed(oldPath,file.path);this.pictures?.renamed(oldPath,file.path);this.drafts.renamed(oldPath,file.path);if(isImage(oldPath)||isImage(file.path))this.redrawList();const used=this.store.fileRenamed(oldPath,file.path);if(await this.store.noteRenamed(file,oldPath)||used)this.regionsChanged(used?undefined:file.path);
+    // Regions were waiting for this name. A tab that shows the image under its old name has none of them yet.
+    if(!used&&isImage(file.path))this.imagesChanged(file.path);})));
    // Each is work of its own, with a rest before it. The disk is slow to list a large folder, so that comes last.
    const rest=()=>new Promise(done=>window.setTimeout(done));
    await rest();await this.watchPictures(known??'');await rest();
@@ -271,16 +273,19 @@ export default class ImageAnnotationPlugin extends Plugin implements CropHost {
  openRegion(id:string){this.run(async()=>{
   const region=this.store.getRegion(id);if(!region){new Notice('This region could not be found. Its note may have been deleted.');return;}
   const url=this.resourceUrl(region.source.path);if(!url){this.openRepair(region.notePath);return;}
-  await this.showEditor({...region.source,selectedId:id});
+  const editor=await this.showEditor({...region.source,selectedId:id});
+  // Who comes from a small crop wants to see it large.
+  editor?.lookAt(id);
  });}
  async openArticle(source:ImageRef){await this.app.workspace.openLinkText(source.articlePath??source.path,'',true);}
- /** Opens the image in an editor tab, or brings its open tab forward. */
- async showEditor(state:EditorState){
-  if(!this.resourceUrl(state.path)){new Notice('The source image is missing. Restore it to its recorded vault path.');return;}
+ /** Opens the image in an editor tab, or brings its open tab forward. Gives that editor. */
+ async showEditor(state:EditorState):Promise<ImageEditorView|undefined>{
+  if(!this.resourceUrl(state.path)){new Notice('The source image is missing. Restore it to its recorded vault path.');return undefined;}
   const open=this.app.workspace.getLeavesOfType(EDITOR_VIEW).find(leaf=>leaf.view instanceof ImageEditorView&&leaf.view.imagePath===state.path);
   const leaf=open??this.app.workspace.getLeaf('tab');
   await leaf.setViewState({type:EDITOR_VIEW,state:{...state},active:true});
   await this.app.workspace.revealLeaf(leaf);
+  return leaf.view instanceof ImageEditorView?leaf.view:undefined;
  }
  /**
   * The open note Insert writes into. A region's own note is passed over: writing about a region

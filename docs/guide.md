@@ -58,6 +58,36 @@ To delete a region, select it and press Delete, or right-click it and select **D
 The editor tells you how many notes link to it. The region note goes to the trash, following Obsidian's trash setting.
 Links to it stay, and show as unresolved. If Obsidian is set to delete files permanently, the plugin asks you first.
 
+## Look closely at a large image
+
+The number between the zoom buttons is the size at which you see the image. At 100%, one pixel of the image is one pixel of the screen.
+You can zoom to 1600%, or to four times the whole image if that is more. From 400% on, each pixel of the image is a square.
+
+| To do this | Do this |
+| --- | --- |
+| Zoom at a detail | Hold Ctrl (Cmd on a Mac) and turn the wheel. The point under the pointer stays where it is |
+| Zoom with keys or buttons | Press + or −. What you work on stays where it is, or else the middle of the view |
+| Move the image | Drag with the middle mouse button, with any tool. With the select tool you can also drag beside the regions |
+| See the whole image | Press 0, or select the button for the whole image |
+| See the image at 100% | Press 1 |
+| See the selected region close up | Press Z, or right-click the region and select **Zoom to region** |
+
+Close up, the region fills most of the view. The zoom stops at 200%, so a small region stays small and you see what is around it.
+
+Press the same key again to go back to the place where you were. If you moved the image since, the key makes a new jump. **Z** also makes a new jump if you selected another region since.
+
+While a part of the image is out of view, a small copy of the whole image shows where you are. Its frame is the part that you see.
+On a computer it is below the list of regions, and you can select or drag a place in it. In a narrow window or on a phone it is over a corner of the image, and a finger goes through it.
+
+When you open a region from its crop or from **Browse image regions**, the editor shows that region close up. It does this each time, but not while you draw or type in that editor.
+The place where you look stays when you change tabs, change the size of the window, move the tab to another window, or close Obsidian.
+
+You can write a smaller region when you zoom in, but not one of any size. A side of a rectangle needs a little more than a thousandth of that side of the image: 21 pixels on 20,000. An outline needs an area of 0.05% of the image. If a shape is too small, the editor tells you the least size.
+
+**Very large images.** An image with more than 64 million pixels, such as a scan of 10,000 × 7,000, is shown in parts. After you zoom or move, a coarse copy is seen until the sharp part is there.
+If the computer cannot make the copies, the editor uses the image itself, and the zoom ends at four times the whole image.
+On a phone, an image with more than 50 million pixels cannot be seen at 100%. The zoom ends earlier, and the editor tells you where.
+
 ## Draw and change regions with keys
 
 You can do all of the work in the editor without a mouse. Places are whole pixels of the image, counted from its left and top edge.
@@ -235,7 +265,10 @@ Press **?** in the editor, or select **All keys**, to see this table there. On a
 | Esc | Discard the drawing, or keep the old name |
 | Ctrl+Z | Undo. While you draw, take back the last point or corner |
 | Ctrl+Shift+Z or Ctrl+Y | Redo |
-| + / − / 0 | Zoom in, zoom out, fit the image |
+| + / − | Zoom in, zoom out |
+| 0 | See the whole image. Again: go back |
+| 1 | See the image at 100%, one pixel for one. Again: go back |
+| Z | See the selected region close up, at 200% or less. Again: go back |
 | ? | Show this table |
 
 ### While you draw
@@ -268,9 +301,9 @@ Press **?** in the editor, or select **All keys**, to see this table there. On a
 | Home / End | Select the first or the last region |
 | Enter | Go to the selected region in the image |
 
-If Obsidian or another plugin has one of the arrow keys, Home, End, Space, C, N, S or ? as a hotkey without Ctrl or Alt, that hotkey keeps it.
+If Obsidian or another plugin has one of the arrow keys, Home, End, Space, C, N, S or ? as a hotkey without Ctrl or Alt, that hotkey keeps it. The same is true for 1 and Z.
 With no region selected, the arrow keys scroll a zoomed image.
-Ctrl + scroll also zooms.
+Ctrl and the wheel zoom at the pointer.
 
 ## Fingers and pens
 
@@ -279,7 +312,7 @@ Ctrl + scroll also zooms.
 | Drag with a drawing tool | Draw a rectangle, or adjust the polygon point you just placed |
 | Tap with the polygon tool | Place a point; tap the first point to finish |
 | Tap with the select tool | Select a region |
-| Drag the selected region or a handle | Move or reshape it. If another region is drawn over that place, tap it first to select it |
+| Drag the selected region or a handle | Move or reshape it. If another region is drawn over that place, tap it first to select it. If the region fills all of the view, the image moves and not the region |
 | Drag elsewhere with the select tool | Move a zoomed image |
 | Two fingers | Zoom and move the image, with any tool |
 | Press and hold a region | Open its menu |

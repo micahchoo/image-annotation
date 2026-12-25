@@ -10,6 +10,7 @@ Mark part of an image. The part becomes a note you can write in and embed anywhe
 - See where a region is used, through Obsidian's backlinks.
 - Duplicate a region to say something different about the same part of an image.
 - Draw and change a region with a mouse, a finger, a pen, or keys alone, to the exact pixel.
+- Zoom into a large scan until each pixel is a square, and see where you are in the whole image.
 - Rename, reshape, or delete a region, and undo it. When you rename a region, links to it follow.
 
 Images can come from your vault, or from web images in a note.
@@ -30,6 +31,15 @@ the embed goes at its end. You can also drag the region into a note, or type `![
 
 For an irregular outline, press P or select the polygon tool.
 Click points around the detail. To finish, click the first point, double-click, or press Enter.
+
+## Look closely at a large image
+
+1. Hold Ctrl (Cmd on a Mac) and turn the mouse wheel over the detail. The point under the pointer stays where it is.
+2. Drag with the middle mouse button to move the image, with any tool.
+3. Look at the small copy of the whole image. Its frame shows the part that you see. Select a place in it to go there.
+4. Press 0 to see the whole image. Press 0 again to go back to the detail.
+
+Press Z to see the selected region close up. The [guide](docs/guide.md#look-closely-at-a-large-image) tells you more.
 
 ## Use the keyboard
 

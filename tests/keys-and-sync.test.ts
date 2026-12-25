@@ -46,7 +46,7 @@ async function open(more: Record<string, string> = {}, onDraft?: (draft: Draft |
   const conflict = async (text = fake.files.get(PATH)!) => { goes(PATH); await comes(COPY, text); await comes(PATH, text); };
   return { ...fake, comes, goes, conflict };
 }
-beforeEach(() => { gate = undefined; (globalThis as unknown as { createEl: (tag: string) => HTMLElement }).createEl = (tag) => document.createElement(tag); window.activeDocument = document; host = document.createElement('div'); document.body.append(host); menus.length = 0; });
+beforeEach(() => { gate = undefined; Object.assign(globalThis, { createEl: (tag: string) => document.createElement(tag), createDiv: () => document.createElement('div') }); window.activeDocument = document; host = document.createElement('div'); document.body.append(host); menus.length = 0; });
 afterEach(() => { handle?.destroy(); handle = undefined; host.remove(); });
 
 const moved = (by: number) => { const [, x, ...rest] = shapeOf(eyes)!.split(' '); return ['rect', String(Number((Number(x) + by / 1000).toFixed(4))), ...rest].join(' '); };

@@ -27,6 +27,18 @@ describe('what is broken', () => {
     expect(plan.cards.map(({ fault, title, regions }) => [fault, title, regions.length])).toEqual([['image', '“pic.jpg” is missing', 2], ['shape', 'Nose', 1]]);
   });
 
+  it('has the same order after a start as before it, also when a note came back that was gone at the start', async () => {
+    const names = ['Eyes', 'Lips', 'Nose'].map((name) => `Regions/${name}.md`), notes = Object.fromEntries(names.map((path, i) => [path, eyes.replace('r-1', `r-${i + 1}`)])), { [names[0]]: late, ...others } = notes;
+    const read = ({ app, store }: { app: object; store: RegionStore }) => {
+      const regions = store.allRegions().map((region) => ({ region, shape: 'rect 0.1 0.1 0.2 0.2' })), change = { path: 'Media/pic.jpg', was: { hash: 'a', width: 1, height: 1 }, now: { hash: 'b', width: 1, height: 1 }, regions, isOpen: false };
+      return new RepairPlan(app as never, store, [change, { ...change, path: 'Media/a.jpg' }]).cards.map((card) => [card.imagePath, card.regions.map(({ notePath }) => notePath)]);
+    };
+    for (const images of [undefined, []]) {
+      const now = await broken(others, images); now.files.set(names[0], late); await now.store.noteChanged(now.file(names[0]) as never);
+      const cards = read(now); expect(cards).toEqual(read(await broken(notes, images))); expect(cards[0][1]).toEqual(names);
+    }
+  });
+
   it('counts a region whose image goes while Obsidian runs, and stops when it comes back', async () => {
     const { store, removeImage, moveImage } = await broken({ [path]: eyes });
     expect(store.brokenRegions()).toEqual([]);

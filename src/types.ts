@@ -1,3 +1,4 @@
+import type { Place } from './sight';
 import type { TFile } from 'obsidian';
 
 export interface Point { x: number; y: number }
@@ -105,6 +106,10 @@ export interface RegionEditorOptions {
  imageUrl: string;
  regions: Region[];
  selectedId?: string;
+ /** Where the owner looked when this tab was seen last. */
+ view?: Place;
+ /** The owner looks at another place, or from another distance. */
+ onView?(): void;
  onCreate(geometry: Geometry, title: string): Promise<Region>;
  onOpenNote(region: Region): void;
  /** Saves with the same `movement` in a row are one step to undo. */
@@ -157,6 +162,12 @@ export interface RegionEditorHandle {
  pressKey(event: KeyboardEvent): boolean;
  /** Puts back what was begun and not saved. `isChanged`: on another picture than the one now on the screen. False when something else is under way. */
  resume(draft: Draft, isChanged: boolean): boolean;
+ /** Where the owner looks. Undefined while the whole image is in view. */
+ readonly view: Place | undefined;
+ /** The tab has another size, or is in another place of the window. */
+ resized(): void;
+ /** Shows a region close up, and says how to see the whole image. Not while something is drawn or typed. */
+ lookAt(id: string): void;
  /** Saves a step that a held key has not finished. */
  flush(): Promise<void>;
  /** Gives the image the focus, or the field that is open. */

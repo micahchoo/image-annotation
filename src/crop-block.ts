@@ -41,7 +41,7 @@ export async function renderCrop(host: CropHost, notePath: string, el: HTMLEleme
   const box = cropBox(region.geometry, size.width, size.height);
 
   const figure = createEl('figure', { cls: 'region-crop' });
-  const svg = figure.createSvg('svg', { cls: 'region-crop-image', attr: { viewBox: `${box.x} ${box.y} ${Math.max(box.width, 1e-6)} ${Math.max(box.height, 1e-6)}`, role: 'img', 'aria-label': region.title } });
+  const svg = figure.createSvg('svg', { cls: 'region-crop-image', attr: { viewBox: `${box.x} ${box.y} ${Math.max(box.width, 1e-6)} ${Math.max(box.height, 1e-6)}`, role: 'img', 'aria-label': region.title, 'data-tooltip-delay': '0' } });
   // Wide enough to read, never taller than a screenful: the aspect ratio does the rest.
   svg.style.aspectRatio = `${box.width} / ${box.height}`;
   const image = svg.createSvg('image', { attr: { href: url, x: 0, y: 0, width: size.width, height: size.height, preserveAspectRatio: 'none' } });

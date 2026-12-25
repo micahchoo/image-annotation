@@ -63,7 +63,7 @@ const pointer = (target: EventTarget, type: string, x: number, y: number) => tar
 function open(options: RegionEditorOptions) { handle = mountRegionEditor(host, options); q<SVGSVGElement>('svg').getBoundingClientRect = () => ({ left: 0, top: 0, width: 100, height: 100, right: 100, bottom: 100, x: 0, y: 0, toJSON() {} }); handle.focus(); return handle; }
 const shapes = (notes: Notes) => Object.fromEntries(notes.regions.map(({ title, geometry }) => [title, formatShape(geometry)]));
 
-beforeEach(() => { (globalThis as unknown as { createEl: (tag: string) => HTMLElement }).createEl = (tag) => document.createElement(tag); window.activeDocument = document; host = document.createElement('div'); document.body.append(host); menus.length = 0; });
+beforeEach(() => { Object.assign(globalThis, { createEl: (tag: string) => document.createElement(tag), createDiv: () => document.createElement('div') }); window.activeDocument = document; host = document.createElement('div'); document.body.append(host); menus.length = 0; });
 afterEach(() => { handle?.destroy(); handle = undefined; host.remove(); });
 const SIZE = { width: 1000, height: 500 };
 const rect = (title: string, l = 100, t = 100, w = 200, h = 100): Known => ({ title, shape: { type: 'rect', l, t, w, h } });

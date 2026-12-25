@@ -27,6 +27,18 @@ It is how the owner says something different about the same part of a picture.
 **Editor.** The tab where the owner draws, changes and lists the regions of one
 image.
 
+**Whole image.** The zoom at which all of the image is in view. In code, zoom 1.
+
+**100%.** One pixel of the image is one pixel of the screen. The owner reads
+this number; it is not the zoom in code.
+
+**Overview.** The small copy of the whole image, with a frame around the part in
+view.
+
+**Coarse copy**, **sharp part.** What the editor draws in place of an image that
+is too large for the browser's own way: all of it with few pixels, and the part
+in view with all of them.
+
 ## Retired words
 
 **Connection**, **attachment**, **caption**, **caption file**, **reference

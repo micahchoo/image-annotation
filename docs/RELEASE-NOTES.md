@@ -1,3 +1,32 @@
+# 0.8.0
+
+Zoom deep into large scans, and always know where you are. Tested on the desktop and in phone emulation, on Obsidian 1.16.2. Not tested on a phone.
+
+- You can zoom until one pixel of the image is a square of 16 pixels on the screen. Before, the zoom ended at four times the whole image. On a map of 20,000 × 14,000 pixels, 13 pixels of the image were then still under one pixel of the screen.
+- The number between the zoom buttons is now the true size: at 100%, one pixel of the image is one pixel of the screen. Before, 100% was the whole image.
+- Ctrl and the wheel zoom at the pointer. The buttons and keys zoom at the region or crosshair that you work on, or at the middle of the view.
+- While a part of the image is out of view, a small copy of the whole image shows where you are. On a computer, select a place in it to go there.
+- **0** shows the whole image, **1** shows it at 100%, and **Z** shows the selected region close up, at 200% or less. The same key again takes you back, unless you moved the image or, for **Z**, selected another region. **Zoom to region** is also in a region's menu.
+- When you open a region from its crop or from **Browse image regions**, the editor shows it close up.
+- The place where you look stays when you change tabs, change the size of the window, move the tab to another window, or start Obsidian again, and when a sync writes the image or a note.
+- Drag with the middle mouse button to move the image, with any tool. With the select tool, you can also drag beside the regions.
+- On a computer, an image with more than 64 million pixels stops the editor for a shorter time. The editor makes a coarse copy and a sharp part of what you see, in a thread of its own. On our test computer, the longest stop while we zoomed a map of 20,000 × 14,000 pixels was 733 ms before and is 52 ms now.
+- If a shape is too small for a region, the editor tells you the least size. Before, the shape was gone without a reason, or the message was about the number of points.
+- With one finger on a selected region that fills the view, you now move the image. Before, there was no place to put the finger.
+- Changed: the button for the whole image, and the key **0**, take you back when you use them a second time.
+- Fixed: a picture that was renamed outside Obsidian and got its first name back in Obsidian showed no regions in an open editor tab.
+- Fixed: the list of regions to repair, and of changed pictures, had another order after Obsidian started again.
+- Fixed: each time the pointer rested on a region, there was an error in the developer console.
+
+Limits:
+
+- On a phone, the zoom of an image with more than 50 million pixels ends before 100%. The editor tells you where.
+- A region still needs a side of a little more than a thousandth of the image, 21 pixels on 20,000, and an outline needs 0.05% of the area. Earlier versions cannot read a smaller one.
+- On a phone on its side, the image is still only about 120 pixels high.
+- After you move or zoom an image with more than 64 million pixels, you see a coarse copy for up to a second.
+
+Region notes keep their format. A shape that you draw with a pointer close to an image with a side of 5,000 pixels or more now has five or six decimals and not four, as shapes made with keys have since 0.7.0.
+
 # 0.7.0
 
 Draw and reshape regions from the keyboard, to the pixel. Tested on the desktop and in phone emulation, on Obsidian 1.16.2. Not tested with a real screen reader.

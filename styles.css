@@ -13,11 +13,29 @@
 .region-editor .clickable-icon:disabled, .region-editor .clickable-icon[aria-disabled="true"] { opacity: .4; cursor: default; }
 
 /* The image and what is drawn over it. */
-.region-editor__body { display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: 12px; flex: 1; min-height: 0; }
-.region-editor__viewport { overflow: auto; height: 100%; container-type: size; /* VIEWPORT_HEIGHT in region-editor.ts measures this */ border: 1px solid var(--background-modifier-border); border-radius: var(--radius-m); background: var(--background-secondary); }
+.region-editor__body { position: relative; display: grid; grid-template: minmax(0, 1fr) auto / minmax(0, 1fr) 260px; gap: 0 12px; flex: 1; min-height: 0; }
+.region-editor__viewport { grid-row: 1 / span 2; overflow: auto; height: 100%; container-type: size; /* VIEWPORT_HEIGHT in sight.ts measures this */ border: 1px solid var(--background-modifier-border); border-radius: var(--radius-m); background: var(--background-secondary); }
 .region-editor__stage { position: relative; line-height: 0; width: 100%; margin-inline: auto; }
 .region-editor__image { display: block; width: 100%; height: auto; max-width: none; user-select: none; pointer-events: none; }
 .region-editor__overlay { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; }
+/* Obsidian's tooltip cannot show itself on an SVG element: it throws an error. The regions inherit this. */
+.region-editor__overlay, .region-crop-image { --no-tooltip: true; }
+/* So close, a pixel of the image is a square, and a person sees which one a corner is on. */
+.region-editor__stage.is-squares :is(.region-editor__image, .region-editor__copy) { image-rendering: pixelated; }
+.region-editor.is-moving, .region-editor.is-moving :is(.region-editor__overlay, .region-editor__region) { cursor: grabbing; }
+/* An image of very many pixels: its copy, and a sharp part of it over that. The image itself keeps the size. */
+.region-editor__image.is-behind { visibility: hidden; }
+.region-editor__copy { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.region-editor__copy.is-sharp { inset: auto; background: var(--background-secondary); }
+
+/* The whole image, small, and the part of it in view. It stands under the list, so that no row moves when it comes. */
+.region-editor__overview { grid-area: 2 / 2; position: relative; justify-self: center; width: min(100%, 180px * var(--ia-ratio, 1)); aspect-ratio: var(--ia-ratio, 1); margin-top: 12px; line-height: 0; border-radius: var(--radius-s); outline: 1px solid var(--background-modifier-border); background: var(--background-secondary); cursor: pointer; touch-action: none; }
+/* A panorama is a few pixels high here. The pointer gets more to hit. */
+.region-editor__overview::after { content: ''; position: absolute; inset: -8px 0; }
+.region-editor__overview-image { width: 100%; height: 100%; border-radius: inherit; }
+.region-editor__overview-frame, .region-editor__overview-region { position: absolute; translate: -50% -50%; min-width: 8px; min-height: 8px; pointer-events: none; }
+.region-editor__overview-frame { border: 2px solid var(--interactive-accent); outline: 1px solid white; background: hsla(var(--interactive-accent-hsl), .15); }
+.region-editor__overview-region { min-width: 4px; min-height: 4px; border: 1px solid white; outline: 1px solid black; }
 .region-editor.is-drawing .region-editor__overlay { cursor: crosshair; }
 .region-editor.is-drawing .region-editor__region { pointer-events: none; }
 .region-editor__region, .region-editor__draft { fill: hsla(var(--interactive-accent-hsl), .12); stroke: var(--interactive-accent); stroke-width: 2px; vector-effect: non-scaling-stroke; }
@@ -71,7 +89,7 @@
 .region-editor__unsaved { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--font-ui-smaller); color: var(--text-muted); }
 
 /* The region list, drawn like a file explorer. */
-.region-editor__sidebar { display: flex; flex-direction: column; gap: 4px; min-height: 0; overflow: auto; }
+.region-editor__sidebar { grid-column: 2; display: flex; flex-direction: column; gap: 4px; min-height: 0; overflow: auto; }
 .region-editor__sidebar-heading { display: flex; justify-content: space-between; padding: 4px 8px; font-size: var(--font-ui-small); font-weight: var(--font-semibold); color: var(--text-muted); }
 .region-editor__count { font-weight: normal; color: var(--text-faint); }
 .region-editor__empty { margin: 0; padding: 4px 8px; font-size: var(--font-ui-small); color: var(--text-muted); }
@@ -101,12 +119,19 @@
 
 
 @media (max-width: 650px) {
- .region-editor__body { grid-template-columns: minmax(0, 1fr); }
- .region-editor__body { grid-template-rows: minmax(0, 1fr) auto; }
- .region-editor__sidebar { max-height: 220px; }
+ .region-editor__body { grid-template: minmax(0, 1fr) auto / minmax(0, 1fr); gap: 12px; }
+ .region-editor__viewport { grid-row: 1; }
+ .region-editor__sidebar { grid-column: 1; max-height: 220px; }
  .region-editor__keys { display: none; }
  .region-editor__more { opacity: 1; }
 }
+/* Without a place of its own the overview lies over the image, in the corner that is farthest from the part in view. A finger goes through it. */
+@media (max-width: 650px), (max-height: 500px) {
+ .region-editor__overview { grid-area: 1 / 1 / 2 / 2; position: absolute; inset: auto 8px 8px auto; width: min(30%, 110px, 90px * var(--ia-ratio, 1)); margin: 0; pointer-events: none; box-shadow: var(--shadow-s); }
+ .region-editor__overview.is-left { inset-inline: 8px auto; }
+ .region-editor__overview.is-top { inset-block: 8px auto; }
+}
+@media (max-height: 500px) { .region-editor__overview { width: min(30%, 90px, 44px * var(--ia-ratio, 1)); } }
 /* While a phone names a shape, the keyboard takes half the screen. The image gets the rest. */
 .is-phone .region-editor.is-naming .region-editor__sidebar, .is-phone .region-editor.is-naming .region-editor__footer { display: none; }
 .is-phone .region-editor.is-naming .region-editor__body { grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
@@ -167,6 +192,7 @@
  .region-editor__handle.is-held { background: Highlight; forced-color-adjust: none; }
  .region-editor__region, .region-editor__draft { stroke: CanvasText; }
  .region-editor__region.is-selected { stroke: Highlight; }
+ .region-editor__overview-frame { border-color: Highlight; background: none; }
  .region-editor__tool.is-active { outline: 2px solid Highlight; }
 }
 

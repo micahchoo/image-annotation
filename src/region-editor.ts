@@ -1,18 +1,23 @@
-import { Menu, setIcon, setTooltip } from 'obsidian';
+import { Menu, Platform, setIcon, setTooltip } from 'obsidian';
 import type { Draft, Geometry, Origin, Point, Region, RegionEditorHandle, RegionEditorOptions } from './types';
 import { cropBox, dragHandle, geometryArea, geometryContains, geometryIsUsable, geometryToSvgPoints, handlePoints, normalizePoint, normalizePolygon, normalizeRect, translateGeometry } from './geometry';
 import { formatShape, noteName, tidyName } from './region-note';
 import { ARROWS, letterOf, UNDO_KEYS, wayOf, type Way } from './editor-keys';
-import { carryTo, longStep, numbersOf, pixelOf, placeInFigures, placeInWords, pointAt, polygonOf, rectBetween, shapeFrom, stepShape, tooSmall } from './pixels';
+import { carryTo, exact, longStep, numbersOf, pixelOf, placeInFigures, placeInWords, pointAt, polygonOf, rectBetween, shapeFrom, stepShape, tooSmall } from './pixels';
 import { haveOneOrigin, isCopyId, type RegionRef } from './same-region';
 import { isTouch, listenForTouch } from './touch-gestures';
 import { isHeld, keyOf, once, onePress, spend, STEPS_ATTRIBUTE } from './one-press';
+import { Sight, type Jump } from './sight';
+import { HEAVY, openerOf, ScanParts } from './scan-parts';
+import { Overview } from './overview';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 /** Screen pixels. A click this close to the first or last polygon point finishes the polygon. */
 const CLOSE_REACH = 8;
 /** Screen pixels a pointer must travel before a press on a shape becomes a move. */
 const DRAG_THRESHOLD = 3;
+/** Pixels of an image that a phone opens at once. 200 MB. */
+const PHONE_PIXELS = 50e6;
 /** The same two distances for a finger, which covers what it touches and trembles. */
 const TOUCH_REACH = 22;
 const TOUCH_THRESHOLD = 8;
@@ -20,9 +25,12 @@ const TOUCH_THRESHOLD = 8;
 const HANDLE_EDGE = 12;
 /** Milliseconds. A second tap on the last polygon point this soon is a double tap. */
 const DOUBLE_TAP = 400;
-const MAX_ZOOM = 4;
-/** The viewport's height: it is a size container in styles.css, so the image fits whatever holds the editor. */
-const VIEWPORT_HEIGHT = '100cqh';
+/** Up to this zoom a pointer writes four decimals, as every version has. Closer than that a person can aim between them, on an image of more than 5,000 pixels. */
+const COARSE_ZOOM = 4;
+/** A window makes its own observers. The type of a window does not say so. */
+type WithObserver = Window & { ResizeObserver: typeof ResizeObserver };
+/** From here on, one pixel of the image is drawn as one square. */
+const SQUARES = 4;
 
 export { UNDO_KEYS, wayOf, type Way } from './editor-keys';
 
@@ -38,8 +46,8 @@ const TOUCH_HINTS: Record<Mode, string> = {
   polygon: 'Tap to place points. To finish, tap the first point.',
 };
 
-/** Keys that the editor acts on, those that came with version 0.7, and those that act once however long they are held. */
-const NEW_KEYS = new Set(['arrowleft', 'arrowright', 'arrowup', 'arrowdown', 'home', 'end', ' ', 'c', 'n', 's', '?', '؟']);
+/** Keys that the editor acts on, those that came with version 0.7 or later, and those that act once however long they are held. */
+const NEW_KEYS = new Set(['arrowleft', 'arrowright', 'arrowup', 'arrowdown', 'home', 'end', ' ', 'c', 'n', 's', '?', '؟', '1', 'z']);
 const EDITOR_KEYS = new Set([...NEW_KEYS, 'v', 'r', 'p', 'enter', 'delete', 'backspace', 'f2', '+', '=', '-', '0']);
 const MODIFIERS = new Set(['Shift', 'Control', 'Alt', 'Meta']);
 /**
@@ -47,7 +55,7 @@ const MODIFIERS = new Set(['Shift', 'Control', 'Alt', 'Meta']);
  * key again in 100 to 400 ms while they aim. Who waits a second has looked at the result.
  */
 const PAUSE = 1000;
-const ONCE = new Set(['v', 'r', 'p', 'n', 's', '?', '؟', ' ', 'enter', 'escape', 'delete', 'backspace', 'f2']);
+const ONCE = new Set(['v', 'r', 'p', 'n', 's', '?', '؟', '0', '1', 'z', ' ', 'enter', 'escape', 'delete', 'backspace', 'f2']);
 
 function element<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string): HTMLElementTagNameMap[K] {
   const node = createEl(tag);
@@ -58,6 +66,11 @@ function element<K extends keyof HTMLElementTagNameMap>(tag: K, className?: stri
 function svgElement<K extends keyof SVGElementTagNameMap>(tag: K): SVGElementTagNameMap[K] {
   return activeDocument.createElementNS(SVG_NS, tag);
 }
+/**
+ * Obsidian shows no tooltip on an SVG element: it throws an error. `--no-tooltip` in the styles stops it, but Obsidian reads that after a
+ * wait, and a shape that was drawn again since has no styles any more. So it must not wait.
+ */
+const askTooltipAtOnce = (node: SVGElement) => node.setAttribute('data-tooltip-delay', '0');
 
 function iconButton(icon: string, label: string, className: string): HTMLButtonElement {
   const button = element('button', `clickable-icon ${className}`);
@@ -104,7 +117,7 @@ export function mountRegionEditor(container: HTMLElement, options: RegionEditorO
   const zoomLevel = element('span', 'region-editor__zoom-level');
   const zoomInButton = iconButton('zoom-in', 'Zoom in (+)', 'region-editor__zoom'); zoomInButton.dataset.action = 'zoom-in';
   for (const button of [zoomOutButton, zoomInButton]) button.setAttribute(STEPS_ATTRIBUTE, '');
-  const fitButton = iconButton('maximize', 'Fit image (0)', 'region-editor__zoom'); fitButton.dataset.action = 'fit';
+  const fitButton = iconButton('maximize', 'Whole image, and back (0)', 'region-editor__zoom'); fitButton.dataset.action = 'fit';
   zoomGroup.append(zoomOutButton, zoomLevel, zoomInButton, fitButton);
   toolbar.append(tools, historyGroup, place, sourceButton, zoomGroup);
 
@@ -126,7 +139,7 @@ export function mountRegionEditor(container: HTMLElement, options: RegionEditorO
   const svg = svgElement('svg');
   svg.classList.add('region-editor__overlay'); svg.setAttribute('viewBox', '0 0 1 1');
   svg.setAttribute('preserveAspectRatio', 'none'); svg.setAttribute('role', 'img');
-  svg.setAttribute('aria-label', 'Image regions');
+  svg.setAttribute('aria-label', 'Image regions'); askTooltipAtOnce(svg);
   const handleLayer = element('div', 'region-editor__handles');
   const cross = element('div', 'region-editor__cross'), upright = element('div', 'region-editor__cross-line is-upright'), level = element('div', 'region-editor__cross-line is-level'), ring = element('div', 'region-editor__cross-ring');
   cross.hidden = true; cross.append(upright, level, ring);
@@ -234,7 +247,6 @@ export function mountRegionEditor(container: HTMLElement, options: RegionEditorO
   let heldInDrawing = false;
   /** Regions handed over during a drag, a save or a rename; applied when it ends. A redraw would end the rename half typed. */
   let pending: Region[] | undefined;
-  let zoom = 1;
   let destroyed = false;
   const cleanups: Array<() => void> = [];
 
@@ -457,9 +469,14 @@ export function mountRegionEditor(container: HTMLElement, options: RegionEditorO
     } catch (error) { asked = []; input.disabled = false; note.textContent = failure('save the region', error); note.classList.add('is-error'); failed = true; }
     finally { saving = false; drawingSave = undefined; isSaved!(); if (failed && !destroyed) { const active = root.ownerDocument.activeElement; if (!active || active === root.ownerDocument.body) input.focus({ preventScroll: true }); } settle(); }
   };
+  /** A shape from the pointer. Close to an image of more than 5,000 pixels a person aims finer than four decimals can say. */
+  const aimed = <G extends Geometry>(geometry: G): G => (sight.zoom > COARSE_ZOOM ? exact(geometry, options.source) : geometry);
+  /** Why nothing came of a rectangle that a person did see: close to a scan it can be large on the screen and still too small for a note. A click is no rectangle. */
+  const refusalOf = (geometry: Geometry, travelled: number) => (travelled >= TOUCH_THRESHOLD ? tooSmall(geometry, options.source) : undefined);
   const finishPolygon = () => {
-    const geometry = normalizePolygon(polygonPoints);
-    if (polygonPoints.length < 3 || !geometryIsUsable(geometry)) { setStatus('Place at least three points.'); return; }
+    const geometry = aimed(normalizePolygon(polygonPoints));
+    if (polygonPoints.length < 3) { setStatus('Place at least three points.'); return; }
+    if (!geometryIsUsable(geometry)) { tell(tooSmall(geometry, options.source)!); return; }
     drawingShape?.remove(); drawingShape = svgElement('polygon'); drawingShape.classList.add('region-editor__draft');
     drawShape(drawingShape, geometry); svg.append(drawingShape);
     if (isKeyed) askForName(polygonOf(geometry.points, options.source)); else askForName(geometry, { isPointed: true });
@@ -541,12 +558,13 @@ export function mountRegionEditor(container: HTMLElement, options: RegionEditorO
     lostView = undefined;
     const box = cropBox(geometry);
     viewport.scrollTo?.({ left: (box.x + box.width / 2) * stage.clientWidth - viewport.clientWidth / 2, top: (box.y + box.height / 2) * stage.clientHeight - viewport.clientHeight / 2 });
+    sight.scrolled();
   };
   const cornerOfView = (): Point => ({ x: viewport.scrollLeft / (stage.clientWidth || 1), y: viewport.scrollTop / (stage.clientHeight || 1) });
   const keepInView = (geometry: Geometry, corner = cornerOfView()) => { follow = { geometry, corner }; };
   /** Puts the view back where the owner left it, then moves it no further than the shape needs. */
   const showFollowed = () => {
-    if (!follow || zoom <= 1) return;
+    if (!follow || sight.zoom <= 1) return;
     const box = cropBox(follow.geometry, stage.clientWidth, stage.clientHeight);
     const along = (start: number, from: number, size: number, room: number) => {
       const margin = Math.min(TOUCH_REACH, Math.max(0, (room - size) / 2));
@@ -580,7 +598,7 @@ export function mountRegionEditor(container: HTMLElement, options: RegionEditorO
       if (isSelected && region) fillDetails(region, details);
     }
     if (region) raise(region);
-    renderHandles(); showPlace();
+    renderHandles(); showPlace(); showOverview();
     if (region && show === 'scroll') reveal(region.geometry);
   });
   /** Draws a region over those with the same shape, so that the one that is selected is the one that shows. */
@@ -659,7 +677,7 @@ export function mountRegionEditor(container: HTMLElement, options: RegionEditorO
   const renderShape = (region: Region) => {
     const shape = region.geometry.type === 'rect' ? svgElement('rect') : svgElement('polygon');
     shape.classList.add('region-editor__region'); shape.dataset.regionId = region.id;
-    shape.setAttribute('aria-label', region.title || 'Untitled region');
+    shape.setAttribute('aria-label', region.title || 'Untitled region'); askTooltipAtOnce(shape);
     drawShape(shape, region.geometry);
     on(shape, 'pointerdown', ((event: PointerEvent) => {
       if (mode !== 'select' || saving || event.button !== 0) return;
@@ -811,6 +829,7 @@ export function mountRegionEditor(container: HTMLElement, options: RegionEditorO
     const act = (work: (region: Region) => void) => (event?: MouseEvent | KeyboardEvent) => once(event, () => work(current(shown) ?? shown));
     if (options.onUpdate) menu.addItem((item) => item.setTitle('Rename').setIcon('pencil').onClick(act(rename)));
     if (options.onDuplicate) menu.addItem((item) => item.setTitle('Duplicate').setIcon('copy').onClick(act((region) => void duplicate(region))));
+    menu.addItem((item) => item.setTitle('Zoom to region').setIcon('zoom-in').onClick(act((region) => { select(region, 'none'); sight.jump('region', cropBox(shownOf(region)), region.id); })));
     menu.addItem((item) => item.setTitle('Open region note').setIcon('file-text').onClick(act((region) => options.onOpenNote(region))));
     if (options.onInsertElsewhere) menu.addItem((item) => item.setTitle('Insert in note…').setIcon('file-input').onClick(act((region) => options.onInsertElsewhere?.(region))));
     if (options.onUpdate) menu.addItem((item) => item.setTitle('Set position and size…').setIcon('ruler').onClick(act((region) => { select(region, 'none'); if (mode !== 'select') { toolChosen = true; setMode('select'); } askForNumbers(); })));
@@ -872,7 +891,7 @@ export function mountRegionEditor(container: HTMLElement, options: RegionEditorO
   const cancelDrag = () => { if (!drag) return; drag = undefined; renderAll(); settle(); };
   const endDrag = () => {
     if (!drag) return;
-    const { region, geometry, moved, at } = drag; drag = undefined;
+    const { region, moved, at } = drag, geometry = moved ? aimed(drag.geometry) : drag.geometry; drag = undefined;
     if (!moved) { settle(); return; }
     // A corner that was dragged past the opposite one is another corner now.
     if (held !== undefined && at && geometry.type === 'rect') held = nearestHandle(geometry, at);
@@ -944,12 +963,24 @@ export function mountRegionEditor(container: HTMLElement, options: RegionEditorO
     const geometry = shownOf(region); return held === undefined ? cropBox(geometry) : at(handlePoints(geometry)[held]);
   };
   const keepSight = () => { const box = inHands(); if (box) putInSight(box); };
-  /** A zoom by key. What the keys work on stays in sight, unless the owner had scrolled away from it. */
-  const zoomBy = (change: number) => {
-    const box = inHands(), picture = svg.getBoundingClientRect(), view = viewport.getBoundingClientRect();
-    const x = box ? picture.left + (box.x + box.width / 2) * picture.width : NaN, y = box ? picture.top + (box.y + box.height / 2) * picture.height : NaN;
-    setZoom(zoom + change);
-    if (x >= view.left && x <= view.right && y >= view.top && y <= view.bottom) keepSight();
+  /** A step of zoom. What the keys work on stays where it is on the screen, and without it the middle of the view does. */
+  const zoomBy = (way: 1 | -1) => {
+    const box = inHands(), at = box && sight.clientOf(box);
+    lostView = undefined; sight.zoomTo(sight.after(way), at); if (at) keepSight();
+  };
+  /** Goes to the whole image, to its own pixels or to the region in hand; and back, when the same key comes again. */
+  let offer: string | undefined;
+  /** Why the zoom of a very large image ends before its pixels can be seen. */
+  const limitWords = () => `This image is very large. This device shows it up to ${Math.round(sight.largest / sight.zoom * sight.scale * 100)}% of its size`;
+  const jump = (to: Jump) => {
+    const region = regionById(selectedId), box = inHands() ?? (region && cropBox(region.geometry)), shape = finished?.geometry ?? begun() ?? (region && shownOf(region));
+    if (to === 'region' && !shape) { setStatus('Select a region first. Z shows it close up.'); return; }
+    if (namer && !finished?.isPointed) follow = undefined;
+    lostView = undefined; const went = sight.jump(to, to === 'region' ? cropBox(shape!) : box, to === 'region' && !finished && !begun() ? region?.id : undefined), again = touch && to === 'whole' ? 'Select the button again' : `Press ${{ whole: '0', pixels: '1', region: 'Z' }[to]} again`;
+    offer = undefined; if (went === 'back') setStatus('Back where you were.');
+    else if (went) setStatus(`${{ whole: 'The whole image', pixels: sight.scale > 1.01 ? 'The whole image. It has fewer pixels than the view' : sight.scale < 0.99 ? limitWords() : 'One pixel of the image is one pixel of the screen', region: region && !finished ? `“${region.title}”, close up` : 'Your shape, close up' }[to]}. ${again} to go back.`);
+    // It is true only as long as the owner stays there.
+    if (went === 'there') offer = status.textContent ?? undefined;
   };
   /** Moves a field that opened beside a shape to where all of it can be seen. */
   const putInView = (field: HTMLElement) => {
@@ -1263,13 +1294,44 @@ export function mountRegionEditor(container: HTMLElement, options: RegionEditorO
 
   // Zoom ------------------------------------------------------------------
 
-  /** At 100% the whole image fits the viewport in both directions; zoom multiplies that. */
-  const setZoom = (next: number) => {
-    lostView = inViewNow = undefined; zoom = Math.max(1, Math.min(MAX_ZOOM, next));
-    const ratio = options.source.width / options.source.height;
-    stage.style.width = `calc(${zoom} * min(100%, ${VIEWPORT_HEIGHT} * ${ratio}))`;
-    zoomLevel.textContent = `${Math.round(zoom * 100)}%`;
-    zoomOutButton.disabled = zoom <= 1; zoomInButton.disabled = zoom >= MAX_ZOOM; showPlace();
+  /** What this device shows of the image by itself, and in parts when it is too large for that. */
+  let scan: ScanParts | undefined, most = Infinity;
+  /** Shows how large the image is drawn: at 100% each of its pixels is one of the screen. */
+  const showZoom = () => {
+    inViewNow = undefined; const { scale, zoom, largest } = sight, percent = (scale || zoom) * 100;
+    zoomLevel.textContent = `${percent < 9.95 ? Number(percent.toFixed(1)) : Math.round(percent)}%`;
+    zoomOutButton.disabled = zoom <= 1; zoomInButton.disabled = zoom >= largest * (1 - 1e-9);
+    root.classList.toggle('is-zoomed', zoom > 1); stage.classList.toggle('is-squares', zoom > 1 && scale >= SQUARES);
+    showOverview(); scan?.follow(); showPlace();
+  };
+  const showOverview = () => {
+    if (!sight.isPart) { overview.show(undefined); return; }
+    const region = regionById(selectedId), { width, height } = options.source;
+    overview.show(sight.part, region && cropBox(shownOf(region)), width / height);
+  };
+  let isLimitTold = false;
+  const sight = new Sight({ viewport, stage, size: () => options.source, most: () => most, changed: () => { showZoom(); if (sight.zoom < sight.largest * 0.999) isLimitTold = false; else if (most < 1 && !isLimitTold) { isLimitTold = true; tell(`${limitWords()}.`); }
+    if (offer && !sight.canGoBack) { if (status.textContent === offer) hint(); offer = undefined; } if (!isOpening) options.onView?.(); } });
+  const overview = new Overview({ body, viewport, url: () => image.src, go: (point) => { lostView = follow = undefined; sight.centreOn(point); } });
+  cleanups.push(() => { overview.destroy(); scan?.end(); });
+  /**
+   * An image of very many pixels is opened in parts. A phone is left with the browser's way: that one opens a file smaller
+   * when the memory is short, and nobody could test parts on a real phone. But the zoom ends where all of it would have to be opened at once.
+   */
+  const showImage = () => {
+    scan?.end(); scan = undefined; most = Infinity; overview.reset();
+    const { width, height, path } = options.source, pixels = width * height;
+    if (/\.svg$/i.test(path)) return;
+    if (Platform.isMobile) { if (pixels > PHONE_PIXELS) most = 0.5 ** Math.ceil(Math.log2(pixels / PHONE_PIXELS) / 2); return; }
+    if (pixels <= HEAVY || /\.gif$/i.test(path) || !options.imageUrl) return;
+    const mine: ScanParts = scan = new ScanParts({
+      stage, image, size: { width, height }, opener: openerOf(image.src), view: () => { const { part } = sight; return part && { part, scale: sight.scale }; },
+      ready: (coarse) => {
+        if (scan !== mine) return;
+        overview.reset(coarse); if (!coarse) { scan = undefined; most = 0; sight.refit(); } showZoom();
+      },
+      failed: () => tell('The sharp copy of this part could not be made, perhaps because the memory is full. You see a coarser one.'),
+    });
   };
 
   // Fingers and pens --------------------------------------------------------
@@ -1313,9 +1375,9 @@ export function mountRegionEditor(container: HTMLElement, options: RegionEditorO
     return {
       move: (now: PointerEvent) => {
         moved ||= Math.hypot(now.clientX - start.x, now.clientY - start.y) >= TOUCH_THRESHOLD;
-        if (!moved || zoom <= 1) return;
+        if (!moved || sight.zoom <= 1) return;
         viewport.scrollTo?.({ left: scroll.left + start.x - now.clientX, top: scroll.top + start.y - now.clientY });
-        if (follow) follow.corner = cornerOfView();
+        sight.scrolled(); if (follow) follow.corner = cornerOfView();
       },
       end: () => { if (!moved) tap?.(); },
       undo: () => undefined,
@@ -1337,8 +1399,8 @@ export function mountRegionEditor(container: HTMLElement, options: RegionEditorO
       },
       end: (now: PointerEvent) => {
         if (!drawingStart) return;
-        const geometry = normalizeRect(drawingStart, pointFromEvent(now)); drawingStart = undefined;
-        if (!travelled(now) || !geometryIsUsable(geometry)) { resetDrawing(); hint(); return; }
+        const geometry = aimed(normalizeRect(drawingStart, pointFromEvent(now))); drawingStart = undefined;
+        if (!travelled(now) || !geometryIsUsable(geometry)) { const why = travelled(now) && refusalOf(geometry, TOUCH_THRESHOLD); resetDrawing(); hint(); if (why) tell(why); return; }
         if (!drawingShape) { drawingShape = svgElement('rect'); drawingShape.classList.add('region-editor__draft'); svg.append(drawingShape); }
         drawShape(drawingShape, geometry); askForName(geometry, { isPointed: true });
       },
@@ -1374,6 +1436,8 @@ export function mountRegionEditor(container: HTMLElement, options: RegionEditorO
     if (!selected || !options.onUpdate) return panStroke(event, tap);
     const order = stacked(), isOver = !!top && order.indexOf(top) > order.indexOf(selected);
     let near = handleNear(selected.geometry, point);
+    // It fills the view: to move it would show nothing, and there is no other place to put a finger on.
+    if (!near && top === selected && fillsView(selected.geometry)) return panStroke(event, tap);
     if (near && near.distance > HANDLE_EDGE && isOver) near = undefined;
     if (!near && top !== selected) return panStroke(event, tap);
     startDrag(event, selected, near?.index, near?.grip);
@@ -1382,6 +1446,10 @@ export function mountRegionEditor(container: HTMLElement, options: RegionEditorO
       end: () => { const moved = drag?.moved; endDrag(); if (!moved && top) tap(); },
       undo: cancelDrag,
     };
+  };
+  const fillsView = (geometry: Geometry) => {
+    const { part } = sight;
+    return sight.isPart && !!part && [0, 1].every((x) => [0, 1].every((y) => geometryContains(geometry, { x: part.x + x * part.width, y: part.y + y * part.height })));
   };
   /** The point of the image that was between the fingers when the pinch began, and the zoom then. */
   let pinch: { point: Point; zoom: number } | undefined;
@@ -1398,31 +1466,35 @@ export function mountRegionEditor(container: HTMLElement, options: RegionEditorO
     move(event) { stroke?.move(event); },
     end(event) { const ended = stroke; stroke = undefined; ended?.end(event); },
     cancel() { const undone = stroke; stroke = undefined; undone?.undo(); },
-    pinchStart(centre) { pinch = { point: unboundedPoint(new MouseEvent('pinch', { clientX: centre.x, clientY: centre.y })), zoom }; },
+    pinchStart(centre) { pinch = { point: unboundedPoint(new MouseEvent('pinch', { clientX: centre.x, clientY: centre.y })), zoom: sight.zoom }; },
     pinchMove(scale, centre) {
       if (!pinch) return;
-      setZoom(pinch.zoom * scale);
-      if (zoom === 1) { viewport.scrollTo?.({ left: 0, top: 0 }); return; }
-      // Scroll until the same part of the image is between the fingers again.
-      const bounds = svg.getBoundingClientRect();
-      viewport.scrollTo?.({ left: viewport.scrollLeft + bounds.left + pinch.point.x * bounds.width - centre.x, top: viewport.scrollTop + bounds.top + pinch.point.y * bounds.height - centre.y });
+      lostView = undefined; sight.pinchTo(pinch.zoom * scale, pinch.point, centre);
       if (follow) follow.corner = cornerOfView();
     },
   });
+  /** What waits until the editor has a size. */
+  let whenSeen: (() => void) | undefined;
   const whenResized = () => {
-    inViewNow = undefined; giveViewBack(); showFollowed(); showPlace();
+    inViewNow = undefined; const isOwn = !!(lostView || (follow && sight.zoom > 1)); if (!isOwn) sight.resized(); giveViewBack(); showFollowed(); if (isOwn && !lostView) sight.settled(); else showZoom();
+    if (viewport.clientWidth) { const act = whenSeen; whenSeen = undefined; act?.(); }
     // A tab gets its size after it opens, and what was put back in it has a field by then.
     const field = namer ?? numbers?.box; if (field && !touch && !finished?.isPointed) { keepSight(); putInView(field); }
   };
   let resized: ResizeObserver | undefined;
   /** An observer works in step with the window that made it, so it must be the window where the editor is. */
-  const watchSize = () => { resized?.disconnect(); resized = new (root.ownerDocument.defaultView as Window & typeof globalThis).ResizeObserver(whenResized); resized.observe(viewport); };
+  const watchSize = () => { resized?.disconnect(); resized = new (root.ownerDocument.defaultView as WithObserver).ResizeObserver(whenResized); resized.observe(viewport); };
   watchSize();
-  const dropPointer = () => { isPlacing = false; if (drag) cancelDrag(); else if (drawingStart) resetDrawing(); };
+  /** The same view has more or fewer pixels: another screen, or Obsidian's own zoom. No size need change with it. */
+  let ratio: MediaQueryList | undefined;
+  const whenRatio = () => { watchRatio(); whenResized(); };
+  const watchRatio = () => { ratio?.removeEventListener('change', whenRatio); const view = root.ownerDocument.defaultView; ratio = view?.matchMedia?.(`(resolution: ${view.devicePixelRatio}dppx)`); ratio?.addEventListener('change', whenRatio); };
+  watchRatio();
+  const dropPointer = () => { isPlacing = false; dropHand(); if (drag) cancelDrag(); else if (drawingStart) resetDrawing(); };
   // The end of a key or a pointer that is down now comes in the window that the tab left, or nowhere. A key has moved
   // the region in whole steps, so they are saved. A pointer was still on its way, so its drag is taken back.
-  const stopMoves = root.onWindowMigrated?.(() => { loseKeys(); touches.forget(); dropPointer(); endPress(); watchSize(); });
-  cleanups.push(() => { stopMoves?.(); touches.destroy(); resized?.disconnect(); upHere?.abort(); });
+  const stopMoves = root.onWindowMigrated?.(() => { sight.moved(); loseKeys(); touches.forget(); dropPointer(); endPress(); watchSize(); watchRatio(); });
+  cleanups.push(() => { stopMoves?.(); touches.destroy(); resized?.disconnect(); ratio?.removeEventListener('change', whenRatio); upHere?.abort(); });
   // Once a shape is saved, the owner's next touch, click or wheel takes the view back.
   listen(root, 'pointerdown', () => {
     upHere?.abort(); upHere = new AbortController(); isPressing = true;
@@ -1462,10 +1534,11 @@ export function mountRegionEditor(container: HTMLElement, options: RegionEditorO
   for (const [name, button] of Object.entries(toolButtons)) listen(button, 'click', () => { toolChosen = true; redrawing = undefined; setMode(name as Mode); });
   for (const [way, button] of Object.entries(wayButtons)) listen(button, 'click', () => void step(way as Way));
   listen(sourceButton, 'click', () => options.onOpenArticle?.());
-  listen(zoomOutButton, 'click', () => setZoom(zoom - 0.5));
-  listen(zoomInButton, 'click', () => setZoom(zoom + 0.5));
-  listen(fitButton, 'click', () => setZoom(1));
-  listen(viewport, 'wheel', ((event: WheelEvent) => { if (!event.ctrlKey && !event.metaKey) return; event.preventDefault(); setZoom(zoom * (event.deltaY < 0 ? 1.1 : 1 / 1.1)); }) as EventListener, { passive: false });
+  listen(zoomOutButton, 'click', () => zoomBy(-1));
+  listen(zoomInButton, 'click', () => zoomBy(1));
+  listen(fitButton, 'click', () => jump('whole'));
+  listen(viewport, 'scroll', () => { sight.scrolled(); followPointer(); }, { passive: true });
+  listen(viewport, 'wheel', ((event: WheelEvent) => { if (!event.ctrlKey && !event.metaKey) return; event.preventDefault(); lostView = undefined; sight.turn(event); followPointer(); }) as EventListener, { passive: false });
 
   // A press beside an open field of numbers would throw away what is typed in it.
   listen(stage, 'pointerdown', ((event: PointerEvent) => {
@@ -1474,7 +1547,7 @@ export function mountRegionEditor(container: HTMLElement, options: RegionEditorO
   }) as EventListener, { capture: true });
   listen(svg, 'pointerdown', ((event: PointerEvent) => {
     if (saving || event.button !== 0) return;
-    if (mode === 'select') { select(undefined, 'none'); return; }
+    if (mode === 'select') { select(undefined, 'none'); takeHand(event); return; }
     if (namer) resetDrawing();
     const point = pointFromEvent(event);
     if (corner || carried) { isPlacing = true; svg.setPointerCapture?.(event.pointerId); bringTo(point); return; }
@@ -1489,22 +1562,47 @@ export function mountRegionEditor(container: HTMLElement, options: RegionEditorO
     }
     options.onBegin?.(); drawingStart = point; svg.setPointerCapture?.(event.pointerId);
   }) as EventListener);
+  /** The mouse has hold of the image: with the middle button, or beside the regions with the select tool. */
+  let hand: { id: number; from: Point; left: number; top: number } | undefined;
+  const takeHand = (event: PointerEvent) => {
+    if (sight.zoom <= 1 || isTouch(event)) return;
+    follow = undefined; hand = { id: event.pointerId, from: { x: event.clientX, y: event.clientY }, left: viewport.scrollLeft, top: viewport.scrollTop };
+    viewport.setPointerCapture?.(event.pointerId); root.classList.add('is-moving');
+  };
+  const dropHand = () => { hand = undefined; root.classList.remove('is-moving'); };
+  listen(viewport, 'pointermove', ((event: PointerEvent) => {
+    if (hand?.id !== event.pointerId) return;
+    // The button came up where nobody told us.
+    if (!event.buttons) { dropHand(); return; }
+    viewport.scrollTo?.({ left: hand.left + hand.from.x - event.clientX, top: hand.top + hand.from.y - event.clientY, behavior: 'instant' });
+  }) as EventListener);
+  for (const type of ['pointerup', 'pointercancel']) listen(viewport, type, dropHand);
+  listen(viewport, 'pointerdown', ((event: PointerEvent) => { if (event.button === 1 && !drag && !drawingStart && !isPlacing) { event.stopPropagation(); takeHand(event); } }) as EventListener, { capture: true });
+  // Without this a middle press begins the browser's own scrolling.
+  listen(viewport, 'mousedown', ((event: MouseEvent) => { if (event.button === 1 && sight.zoom > 1) event.preventDefault(); }) as EventListener);
   // The press that finishes a polygon opens the name field; the browser would then move the focus to the image.
   listen(stage, 'mousedown', (event) => { const field = namer ?? numbers?.box; if (field && !field.contains(event.target as Node)) event.preventDefault(); });
-  listen(stage, 'pointermove', ((event: PointerEvent) => {
+  /** Where the mouse is. The image can move under it, by a wheel, while a shape is drawn or dragged. A finger or a pen has a stroke of its own, and a mouse that rests has no part in it. */
+  let pointed: PointerEvent | undefined;
+  listen(viewport, 'pointerdown', ((event: PointerEvent) => { if (isTouch(event)) pointed = undefined; }) as EventListener, { capture: true });
+  const followPointer = () => { if (pointed && (drag?.moved || drawingStart || isPlacing)) pointerMoved(pointed); };
+  const pointerMoved = (event: PointerEvent) => {
+    pointed = event;
     if (drag) { moveDrag(event); return; }
     if (isPlacing) { bringTo(pointFromEvent(event)); return; }
     if (mode !== 'rect' || !drawingStart) return;
     drawingEnd = pointFromEvent(event); const geometry = normalizeRect(drawingStart, drawingEnd); showPlace(geometry);
     if (!drawingShape) { drawingShape = svgElement('rect'); drawingShape.classList.add('region-editor__draft'); svg.append(drawingShape); }
     drawShape(drawingShape, geometry);
-  }) as EventListener);
+  };
+  listen(stage, 'pointermove', pointerMoved as EventListener);
   listen(stage, 'pointerup', ((event: PointerEvent) => {
+    pointed = undefined;
     if (drag) { endDrag(); return; }
     if (isPlacing) { isPlacing = false; putDown(); return; }
     if (mode !== 'rect' || !drawingStart) return;
-    const geometry = normalizeRect(drawingStart, pointFromEvent(event)); drawingStart = undefined;
-    if (!geometryIsUsable(geometry)) { resetDrawing(); hint(); return; }
+    const began = drawingStart, end = pointFromEvent(event), geometry = aimed(normalizeRect(began, end)); drawingStart = undefined;
+    if (!geometryIsUsable(geometry)) { const why = refusalOf(geometry, screenDistance(began, end)); resetDrawing(); hint(); if (why) setStatus(why); return; }
     askForName(geometry, { isPointed: true });
   }) as EventListener);
   listen(stage, 'pointercancel', dropPointer);
@@ -1569,9 +1667,11 @@ export function mountRegionEditor(container: HTMLElement, options: RegionEditorO
       }
       case 'home': case 'end': return list.contains(event.target as Node | null) && goInList(letter === 'home' ? -regions.length : regions.length);
       case 'delete': case 'backspace': if (selected && mode === 'select') void remove(selected); return true;
-      case '+': case '=': zoomBy(0.5); return true;
-      case '-': zoomBy(-0.5); return true;
-      case '0': setZoom(1); return true;
+      case '+': case '=': zoomBy(1); return true;
+      case '-': zoomBy(-1); return true;
+      case '0': jump('whole'); return true;
+      case '1': jump('pixels'); return true;
+      case 'z': jump('region'); return true;
       default: return false;
     }
   };
@@ -1579,7 +1679,9 @@ export function mountRegionEditor(container: HTMLElement, options: RegionEditorO
   listen(image, 'error', () => setStatus('The image could not be loaded.'));
 
   const first = regionById(options.selectedId); chosen = first && { id: first.id, notePath: first.notePath };
-  renderAll(); showNotice(); setZoom(1); setMode(mode); isResuming = false;
+  renderAll(); showNotice(); showImage(); setMode(mode); isResuming = false;
+  // Last, because it reads the layout: with many regions each such reading takes time, when something was drawn before it.
+  if (options.view) sight.put(options.view); else showZoom();
   if (image.complete && image.naturalWidth === 0 && options.imageUrl) setStatus('The image could not be loaded.');
   // The modal takes focus after it opens; take it back so the tool keys work at once.
   window.setTimeout(() => { isOpening = false; if (!destroyed) showPlace(); if (!destroyed && (options.isInFront?.() ?? true) && !root.contains(root.ownerDocument.activeElement)) focusField(); }, 0);
@@ -1599,13 +1701,21 @@ export function mountRegionEditor(container: HTMLElement, options: RegionEditorO
     },
     cancel,
     pressKey,
+    get view() { return sight.zoom > 1 ? sight.place : undefined; },
+    resized() { if (!destroyed) whenResized(); },
+    lookAt(id: string) {
+      if (!viewport.clientWidth) { whenSeen = () => this.lookAt(id); return; }
+      const region = regionById(id); if (!region || isUnfinished() || renaming || destroyed) return;
+      sight.show(cropBox(shownOf(region))); setStatus(sight.isPart ? `“${region.title}”. ${touch ? 'Select the button for the whole image' : 'Press 0'} to see where it is in the whole image.` : status.textContent);
+    },
     resume,
     async flush() { for (let turns = 0; (nudge || sending) && turns < 200; turns++) { release(); await saved; await new Promise((done) => window.setTimeout(done, 5)); } },
     focus() { if (!destroyed && !root.contains(root.ownerDocument.activeElement)) focusField(); },
     setImage(url: string, path: string, size?: { width: number; height: number }) {
-      options.source.path = path; image.src = url; image.alt = path; nameImage();
+      const isOther = image.src !== url; options.source.path = path; image.src = url; image.alt = path; nameImage();
+      if (!size && isOther && !destroyed) showImage();
       if (!size || destroyed) return;
-      Object.assign(options.source, size); image.width = size.width; image.height = size.height; setZoom(zoom); nameImage(); showCross();
+      Object.assign(options.source, size); image.width = size.width; image.height = size.height; showImage(); sight.refit(); nameImage(); showCross();
       // Only that it was written is known here: it can be the same picture.
       if (drag || nudge || isUnfinished()) tell('The image file was written again. Look at your shape before you save it.');
       else setStatus('The image file was written again.');

@@ -56,7 +56,7 @@ const namer = () => host.querySelector<HTMLInputElement>('.region-editor__namer 
 const items = () => Array.from(host.querySelectorAll<HTMLElement>('.region-editor__item'));
 
 beforeEach(() => {
-  (globalThis as unknown as { createEl: (tag: string) => HTMLElement }).createEl = (tag) => document.createElement(tag);
+  Object.assign(globalThis, { createEl: (tag: string) => document.createElement(tag), createDiv: () => document.createElement('div') });
   window.activeDocument = document;
   host = document.createElement('div'); document.body.append(host); menus.length = 0;
 });
@@ -179,7 +179,7 @@ describe('the region list', () => {
   it('offers the region’s actions on right-click, with delete last', () => {
     mount([region('a', 'Eyes')], { onOpenArticle: vi.fn() });
     items()[0].dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
-    expect(menus.at(-1)!.titles).toEqual(['Rename', 'Duplicate', 'Open region note', 'Insert in note…', 'Set position and size…', 'Redraw shape', 'Draw same shape again', 'Open source note', 'Delete region']);
+    expect(menus.at(-1)!.titles).toEqual(['Rename', 'Duplicate', 'Zoom to region', 'Open region note', 'Insert in note…', 'Set position and size…', 'Redraw shape', 'Draw same shape again', 'Open source note', 'Delete region']);
   });
 
   it('offers the same menu on the shape in the image', () => {

@@ -56,6 +56,9 @@ export function shapesNear(text: string): Array<{ shape: string; why: string }> 
 
 const the = (count: number, one = 'region') => (count === 1 ? `the ${one}` : `${count} ${one}s`);
 
+/** By the note's path. The store has them in the order in which it heard of them, and after a start that is another one. */
+const byNote = (a: { notePath: string }, b: { notePath: string }) => (a.notePath < b.notePath ? -1 : a.notePath > b.notePath ? 1 : 0);
+
 /** What is broken now, sorted into cards, with the repairs to propose for each. It reads the vault's lists once, and no note until a card asks. */
 export class RepairPlan {
   readonly cards: Card[] = [];
@@ -63,7 +66,7 @@ export class RepairPlan {
 
   constructor(private readonly app: App, private readonly store: RegionStore, changes: PictureChange[] = []) {
     const byKey = new Map<string, Card>();
-    for (const region of store.brokenRegions()) {
+    for (const region of [...store.brokenRegions()].sort(byNote)) {
       const card = this.cardFor(region), held = byKey.get(card.key);
       if (held) held.regions.push(region); else { byKey.set(card.key, card); this.cards.push(card); }
     }
@@ -74,7 +77,9 @@ export class RepairPlan {
     }
     // The image that most regions wait for comes first.
     this.cards.sort((a, b) => b.regions.length - a.regions.length);
-    this.cards.push(...changes.map((change) => this.pictureCard(change)));
+    const inOrder = changes.map((change) => ({ ...change, regions: [...change.regions].sort((a, b) => byNote(a.region, b.region)) }));
+    inOrder.sort((a, b) => b.regions.length - a.regions.length || byNote({ notePath: a.path }, { notePath: b.path }));
+    this.cards.push(...inOrder.map((change) => this.pictureCard(change)));
   }
 
   private pictureCard(change: PictureChange): Card {

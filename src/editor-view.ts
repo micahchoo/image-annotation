@@ -3,6 +3,7 @@ import type { HistoryStep, ImageRef, Region, RegionEditorHandle } from './types'
 import type { DraftPlace } from './drafts';
 import type ImageAnnotationPlugin from './main';
 import { mountRegionEditor } from './region-editor';
+import type { Place } from './sight';
 import { excerpt } from './region-note';
 import { counted } from './repairs';
 import { isFile, ROOT } from './store';
@@ -13,9 +14,11 @@ import { onePress } from './one-press';
 import { OnePressPicker } from './one-press-picker';
 
 export const EDITOR_VIEW = 'image-annotation-editor';
-/** What a tab remembers across a restart: the image, where it came from, and the selected region. */
-export interface EditorState { path: string; articlePath?: string; originalUrl?: string; selectedId?: string }
+/** What a tab remembers across a restart: the image, where it came from, the selected region, and where the owner looked. */
+export interface EditorState { path: string; articlePath?: string; originalUrl?: string; selectedId?: string; view?: Place }
 
+/** What a workspace file says of the view. A person or another program can have changed it. */
+const placeIn = (view: Partial<Place> | undefined): Place | undefined => { const { zoom, x, y } = view ?? {}, isShare = (value: unknown): value is number => typeof value === 'number' && value >= 0 && value <= 1; return typeof zoom === 'number' && zoom > 1 && Number.isFinite(zoom) && isShare(x) && isShare(y) ? { zoom, x, y } : undefined; };
 const nameOf = (path: string) => path.split('/').pop()!.replace(/\.md$/, '');
 
 /** Asks which note an image came from, when several embed it. Escape answers "none". */
@@ -75,7 +78,7 @@ export class ImageEditorView extends ItemView {
     if (this.image.articlePath) return `Image in ${nameOf(this.image.articlePath)}`;
     return this.image.path.startsWith(`${ROOT}/`) ? 'Image editor' : nameOf(this.image.path);
   }
-  getState(): Record<string, unknown> { return { ...this.state }; }
+  getState(): Record<string, unknown> { return { ...this.state, view: this.handle ? this.handle.view : this.state?.view }; }
   get imagePath() { return this.state?.path; }
 
   async setState(state: unknown, result: ViewStateResult): Promise<void> {
@@ -134,6 +137,10 @@ export class ImageEditorView extends ItemView {
 
   private stampAt(path: string) { const file = this.app.vault.getAbstractFileByPath(path); return isFile(file) ? stampOf(file) : undefined; }
 
+  override onResize() { this.handle?.resized(); }
+  /** Shows a region close up. For a person who comes from its crop, and wants to see that. */
+  lookAt(id: string) { this.handle?.lookAt(id); }
+
   /** Redraws only the selected row: its note's text or its backlinks changed, not the regions. */
   refreshDetails() { this.handle?.refresh(); }
 
@@ -190,7 +197,8 @@ export class ImageEditorView extends ItemView {
     this.contentEl.addClass('image-annotation-view');
     this.drafts = drafts;
     this.handle = mountRegionEditor(this.contentEl, {
-      source: { ...this.image, ...size }, imageUrl: url, regions: store.regionsForImage(state.path), selectedId: state.selectedId,
+      source: { ...this.image, ...size }, imageUrl: url, regions: store.regionsForImage(state.path), selectedId: state.selectedId, view: placeIn(state.view),
+      onView: () => { void this.app.workspace.requestSaveLayout(); },
       onCreate: async (geometry, title) => { const seen = this.begun; const region = await history.create(await this.settledImage(), geometry, title); this.plugin.pictures?.written(region, seen); this.plugin.regionsChanged(region.notePath); return region; },
       // Read now, before the file can be written again.
       onBegin: () => { this.begun = this.shown; void this.plugin.pictures?.look(this.state?.path ?? state.path); },

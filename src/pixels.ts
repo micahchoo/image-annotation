@@ -19,7 +19,7 @@ export function digitsFor({ width, height }: Size): number {
 }
 const rounded = (value: number, digits: number) => Number(value.toFixed(digits));
 /** Marks a shape whose numbers need more than the usual decimals. Others stay as they are. */
-const exact = <G extends Geometry>(geometry: G, size: Size): G => {
+export const exact = <G extends Geometry>(geometry: G, size: Size): G => {
   const { digits: _old, ...rest } = geometry, digits = digitsFor(size);
   return (digits > DIGITS ? { ...rest, digits } : rest) as G;
 };
@@ -47,6 +47,8 @@ export function rectBetween(a: Point, b: Point, size: Size): Extract<Geometry, {
   const digits = digitsFor(size), x = Math.min(a.x, b.x), y = Math.min(a.y, b.y);
   return exact({ type: 'rect', x, y, width: rounded(Math.abs(a.x - b.x), digits), height: rounded(Math.abs(a.y - b.y), digits) }, size);
 }
+/** Why an outline cannot be written, for a person who sees it large on the screen. Every version reads an outline only from this area on. */
+const outlineTooSmall = (size: Size) => { const side = Math.ceil(Math.sqrt(size.width * size.height * 0.0005)); return `The outline is too small. On this image it needs an area of about ${side} × ${side} px. A rectangle can be smaller.`; };
 export const polygonOf = (points: Point[], size: Size): Extract<Geometry, { type: 'polygon' }> => exact({ type: 'polygon', points: points.map((point) => ({ ...point })) }, size);
 
 /** Whether a shape can be written, and read again, as a region. Says why not. */
@@ -56,7 +58,7 @@ export function tooSmall(geometry: Geometry, size: Size): string | undefined {
     if (box.width >= least.x && box.height >= least.y) return undefined;
     return `The region is too small. On this image it needs at least ${least.x} × ${least.y} px.`;
   }
-  return geometryIsUsable(geometry) ? undefined : geometry.points.length < 3 ? 'A polygon needs at least three points.' : 'The region is too small, or its points are on one line.';
+  return geometryIsUsable(geometry) ? undefined : geometry.points.length < 3 ? 'A polygon needs at least three points.' : outlineTooSmall(size);
 }
 
 /**
