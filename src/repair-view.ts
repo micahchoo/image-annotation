@@ -5,15 +5,19 @@ import { addressOf } from './picture-read';
 import { counted, RepairPlan, type Card, type Proposal } from './repairs';
 import { geometryToSvgPoints } from './geometry';
 import { isImage } from './image-paths';
+import { fileIn, inFile, isPdf, pageIn, pageOfLink, pagePath, sayPath } from './page-paths';
+import { letGo } from './pdf-pages';
 import { onePress, STEPS_ATTRIBUTE } from './one-press';
 import { OnePressPicker } from './one-press-picker';
-import { excerpt, formatShape, titleOf } from './region-note';
+import { excerpt, formatShape, linkTarget, titleOf } from './region-note';
 import { DIGITS } from './pixels';
 import { UNDO_KEYS, wayOf, type Way } from './region-editor';
 
 export const REPAIR_VIEW = 'image-annotation-repair';
 /** Cards drawn at once, and regions on one card. The rest comes when the owner asks. */
 const CARDS = 20, ROWS = 10;
+/** The longest side of a page of a PDF on a card, in pixels. */
+const PAGE_SIDE = 800;
 /** Pictures named in the line about those that are not watched. */
 const UNWATCHED = 10;
 /** Milliseconds in which a pointer does nothing after the list changed: what was under it may be another thing now. */
@@ -23,7 +27,7 @@ const ARRIVING = 2000;
 let named = 0;
 
 class ImagePicker extends OnePressPicker<TFile> {
-  constructor(app: App, private readonly files: TFile[], private readonly choose: (file: TFile) => void) { super(app); this.setPlaceholder('Which image is it?'); }
+  constructor(app: App, private readonly files: TFile[], private readonly choose: (file: TFile) => void) { super(app); this.setPlaceholder(files.some(({ path }) => isPdf(path)) ? 'Which PDF is it?' : 'Which image is it?'); }
   getItems() { return this.files; }
   getItemText(file: TFile) { return file.path; }
   onChooseItem(file: TFile) { this.choose(file); }
@@ -73,7 +77,7 @@ export class RepairView extends ItemView {
     this.list = this.contentEl.createDiv({ cls: 'ia-repair__list' });
     this.blind = this.contentEl.createDiv({ cls: 'ia-repair__blind' });
     this.more = this.button(this.contentEl, '', () => { this.room += CARDS; void this.draw(); });
-    this.registerEvent(this.app.vault.on('rename', (file, oldPath) => { for (const face of this.faces.values()) if (face.chosen === oldPath) { face.chosen = file.path; this.refresh(); } }));
+    this.registerEvent(this.app.vault.on('rename', (file, oldPath) => { for (const face of this.faces.values()) if (face.chosen && fileIn(face.chosen) === oldPath) { face.chosen = inFile(face.chosen, file.path); this.refresh(); } }));
     if (this.plugin.isReady) await this.plugin.store.findHidden();
     await this.draw();
   }
@@ -137,7 +141,7 @@ export class RepairView extends ItemView {
     if (!held.length) return;
     this.blind.createEl('p', { text: `The plugin does not notice a change of ${held.length === 1 ? 'this picture' : `these ${held.length} pictures`}:` });
     const list = this.blind.createEl('ul');
-    for (const one of held.slice(0, UNWATCHED)) list.createEl('li', { text: `“${one.path}”: ${why[one.why]}.` });
+    for (const one of held.slice(0, UNWATCHED)) list.createEl('li', { text: `“${sayPath(one.path)}”: ${why[one.why]}.` });
     if (held.length > UNWATCHED) list.createEl('li', { text: `and ${held.length - UNWATCHED} more.` });
   }
 
@@ -163,7 +167,7 @@ export class RepairView extends ItemView {
     const face = held ?? { card, el: this.list.createDiv({ cls: 'ia-repair__card', attr: { tabindex: '-1', role: 'group', 'aria-labelledby': `ia-repair-${++named}` } }), drawn: '', rows: ROWS, isOpen: true, words: [] };
     this.faces.set(card.key, face);
     const proposals = await this.plugin.attempt(() => this.plan!.proposals(card)) ?? [];
-    if (face.chosen && !this.app.vault.getAbstractFileByPath(face.chosen)) face.chosen = undefined;
+    if (face.chosen && !this.app.vault.getAbstractFileByPath(fileIn(face.chosen))) face.chosen = undefined;
     if (face.chosen) proposals.unshift(this.plan!.chosen(card, face.chosen));
     const drawn = JSON.stringify([card.regions.map(({ notePath, found }) => [notePath, found]), face.rows, proposals, proposals.map(({ image }) => image && this.plugin.resourceUrl(image))]);
     face.card = card;
@@ -175,8 +179,8 @@ export class RepairView extends ItemView {
     this.title(face); el.createEl('p', { text: card.reason });
     if (card.change) this.before(face, card);
     for (const proposal of proposals) this.proposal(face, proposal, proposal === proposals[0] && (proposal.isSure || !!face.chosen));
-    if (!proposals.length && !card.change) el.createEl('p', { cls: 'ia-repair__why', text: card.fault === 'image' ? 'No image in this vault has its name or its size. Put the image back, or choose another.' : card.fault === 'link' ? 'Choose the image that this region is part of.' : 'The plugin cannot repair this safely. Open the note and correct it.' });
-    if (card.fault === 'image' || card.fault === 'link') this.button(el, proposals.length ? 'Choose another image…' : 'Choose an image…', () => this.choose(face)).dataset.act = 'choose';
+    if (!proposals.length && !card.change) el.createEl('p', { cls: 'ia-repair__why', text: card.fault === 'image' ? (card.imagePath && pageIn(card.imagePath) ? 'No PDF in this vault has its name or its size. Put the PDF back, or choose another.' : 'No image in this vault has its name or its size. Put the image back, or choose another.') : card.fault === 'link' ? 'Choose the image that this region is part of.' : 'The plugin cannot repair this safely. Open the note and correct it.' });
+    if (card.fault === 'image' || card.fault === 'link') this.button(el, `Choose ${proposals.length ? 'another' : card.imagePath && pageIn(card.imagePath) ? 'a' : 'an'} ${card.imagePath && pageIn(card.imagePath) ? 'PDF' : 'image'}…`, () => this.choose(face)).dataset.act = 'choose';
     if (card.change) this.button(el, 'Open in the editor', () => this.plugin.openRegion(card.regions[0].id)).dataset.act = 'editor';
     this.rows(face);
     if (had) ((focused && el.querySelector<HTMLElement>(`[data-act="${CSS.escape(focused)}"]`)) || el).focus({ preventScroll: true });
@@ -187,9 +191,9 @@ export class RepairView extends ItemView {
 
   private proposal(face: Face, proposal: Proposal, isFirst: boolean) {
     const { card } = face, row = face.el.createDiv({ cls: 'ia-repair__proposal' }), url = proposal.image && this.plugin.resourceUrl(proposal.image);
-    if (url) this.picture(row, url, proposal.outlines);
+    if (url) { if (pageIn(proposal.image!)) this.page(row, proposal.image!, proposal.outlines); else this.picture(row, url, proposal.outlines); }
     const text = row.createDiv({ cls: 'ia-repair__text' });
-    if (proposal.image) text.createDiv({ cls: 'ia-repair__path', text: card.change ? 'Now' : proposal.image });
+    if (proposal.image) text.createDiv({ cls: 'ia-repair__path', text: card.change ? 'Now' : sayPath(proposal.image) });
     text.createDiv({ cls: 'ia-repair__why', text: proposal.why });
     if (proposal.lines) {
       const lines = text.createEl('pre');
@@ -219,6 +223,15 @@ export class RepairView extends ItemView {
       if (shape.type === 'rect') svg.createSvg('rect', { attr: { x: shape.x, y: shape.y, width: shape.width, height: shape.height } });
       else svg.createSvg('polygon', { attr: { points: geometryToSvgPoints(shape.points) } });
     }
+  }
+
+  /** The same for a page of a PDF, which must be drawn. */
+  private page(row: HTMLElement, path: string, outlines: Geometry[]) {
+    const place = row.createDiv(), { pages } = this.plugin, isWanted = () => place.isConnected;
+    void (async () => {
+      const { width, height } = await this.plugin.imageSize(path), canvas = await pages.draw(path, { x: 0, y: 0, width, height, level: PAGE_SIDE / Math.max(width, height) }, isWanted);
+      try { if (isWanted()) this.picture(place, canvas.toDataURL('image/jpeg', 0.85), outlines); } finally { letGo(canvas); }
+    })().catch((error: unknown) => { if (isWanted()) place.createDiv({ cls: 'ia-repair__why', text: error instanceof Error ? error.message : String(error) }); });
   }
 
   /** The regions of a card by name, each with the start of what is written in it. */
@@ -260,9 +273,10 @@ export class RepairView extends ItemView {
   }
 
   private choose(face: Face) {
-    const images = this.app.vault.getFiles().filter((file) => isImage(file.path)).sort((a, b) => b.stat.ctime - a.stat.ctime);
+    const { imagePath, regions: [{ found }] } = face.card, page = imagePath && pageIn(imagePath) || isPdf(linkTarget(found ?? ''));
+    const images = this.app.vault.getFiles().filter(({ path }) => (page ? isPdf : isImage)(path)).sort((a, b) => b.stat.ctime - a.stat.ctime);
     new ImagePicker(this.app, images, (file) => {
-      face.chosen = file.path;
+      face.chosen = page ? inFile(imagePath && pageIn(imagePath) ? imagePath : pagePath(file.path, pageOfLink(found ?? '') ?? 1), file.path) : file.path;
       // Shown first with the outlines on it. The owner takes it with its button.
       void this.draw().then(() => face.el.querySelector<HTMLElement>('.ia-repair__proposal button')?.focus());
     }).open();
@@ -278,7 +292,7 @@ export class RepairView extends ItemView {
     this.busy = true; this.contentEl.addClass('is-busy');
     let done = 0;
     const repaired = new Set<Card>();
-    const write = async (shown: BrokenRegion, { edit, image }: Proposal): Promise<NoteChange> => {
+    const write = async (shown: BrokenRegion, { edit, image, imageFor }: Proposal): Promise<NoteChange> => {
       // The note is what the owner saw. Its region_id can be another one since, when a copy of it came.
       const region = { ...shown, id: store.regionAt(shown.notePath)?.id ?? shown.id };
       if (++done % 50 === 0) this.status.setText(`Repairing ${done} of ${total}…`);
@@ -290,7 +304,7 @@ export class RepairView extends ItemView {
         if (edit === 'leave') { about!.check(region)(await store.textNow(file)); return { answer: pictures!.answer(region, change!.path, region.found!, change!.now.hash) }; }
         const written = await store.changeLines(file, region.id, edit(region));
         // The owner saw the outline on this image.
-        const answer = (region.fault === 'image' || region.fault === 'link') && image && region.geometry ? pictures?.accept(region, image, formatShape(region.geometry, DIGITS)) : undefined;
+        const answer = (region.fault === 'image' || region.fault === 'link') && image && region.geometry ? pictures?.accept(region, imageFor?.(shown) ?? image, formatShape(region.geometry, DIGITS)) : undefined;
         return answer ? { ...written, answer } : written;
       } catch (error) { throw new Error(`“${titleOf(region.notePath)}”: ${error instanceof Error ? error.message : String(error)}`); }
     };
@@ -300,12 +314,12 @@ export class RepairView extends ItemView {
       const { changes, refused } = await repairs.repair((count) => `${about ? 'answer about' : 'repair of'} ${taken.length === 1 && total === 1 ? `“${titleOf(taken[0].card.regions[0].notePath)}”` : counted(count, 'region')}`, taken.flatMap(({ card, proposal }) => card.regions.map((region) => () => one(card, region, proposal))));
       for (const { card, proposal } of taken) if (repaired.has(card)) {
         const held = this.faces.get(card.key);
-        if (held) held.says = proposal.about ? proposal.about.done : card.fault === 'image' || card.fault === 'link' ? `Repaired. ${card.regions.length === 1 ? 'The region is' : 'The regions are'} now on “${proposal.image!}”.` : 'Repaired.';
+        if (held) held.says = proposal.about ? proposal.about.done : card.fault === 'image' || card.fault === 'link' ? `Repaired. ${card.regions.length === 1 ? 'The region is' : 'The regions are'} now on “${new Set(card.regions.map((region) => proposal.imageFor?.(region))).size > 1 ? fileIn(proposal.image!) : sayPath(proposal.image!)}”.` : 'Repaired.';
       }
       await this.caughtUp(changes);
       // An editor goes with its image only when no region waits for the old one any more.
       const waiting = new Set(store.brokenRegions().map(({ imagePath }) => imagePath));
-      for (const { card, proposal } of taken) if (repaired.has(card) && proposal.image && card.fault === 'image' && card.imagePath && !waiting.has(card.imagePath)) this.plugin.imageReplaced(card.imagePath, proposal.image);
+      for (const { card, proposal } of taken) if (repaired.has(card) && proposal.image && card.fault === 'image') for (const region of card.regions) if (region.imagePath && !waiting.has(region.imagePath)) this.plugin.imageReplaced(region.imagePath, proposal.imageFor?.(region) ?? proposal.image);
       this.say(`${changes.length ? about ? `${refused.length ? `Left ${counted(changes.length, 'region')}.` : about.done} Undo takes it back.` : `Repaired ${counted(changes.length, 'note')}. Undo takes it back.` : 'Nothing was changed.'}${refused.length ? ` ${counted(refused.length, 'note')} could not be ${about ? 'answered for' : 'repaired'}. ${refused[0]}.` : ''}`);
     } catch (error) { this.say(error instanceof Error ? error.message : String(error)); }
     finally { this.busy = false; this.contentEl.removeClass('is-busy'); await this.draw(); if (face) face.el.focus({ preventScroll: true }); }

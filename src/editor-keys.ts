@@ -31,6 +31,7 @@ export const KEY_TABLE: Array<{ title: string; keys: Array<[keys: string, does: 
     ['0', 'See the whole image. Again: go back'],
     ['1', 'See the image at 100%, one pixel for one. Again: go back'],
     ['Z', 'See the selected region close up, at 200% or less. Again: go back'],
+    ['Page Up / Page Down', 'In a PDF: go to the page before or after, while you see the whole page'],
     ['?', 'Show this table'],
   ] },
   { title: 'While you draw', keys: [

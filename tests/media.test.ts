@@ -9,6 +9,7 @@ vi.mock('obsidian', () => ({
 import { articleImages, isImage, prepareImage } from '../src/media';
 import { requestUrl } from 'obsidian';
 
+
 describe('article image extraction', () => {
   it('extracts remote Markdown images with labels and source lines', () => {
     const text = 'Intro\n\n![A chart](https://example.com/chart.webp "source")';

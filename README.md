@@ -1,10 +1,11 @@
 # Image Annotation
 
-Mark part of an image. The part becomes a note you can write in and embed anywhere.
+Mark part of an image or of a PDF page. The part becomes a note you can write in and embed anywhere.
 
 ## What you can do
 
 - Mark a rectangle, or draw an outline around an irregular shape.
+- Mark a figure, a stamp or a handwritten line on a page of a PDF, also in a scan that has no text.
 - Write about each region in its own note, named with the region's title.
 - Embed a region in any note with `![[Eyes]]`. The embed shows the crop and your text.
 - See where a region is used, through Obsidian's backlinks.
@@ -16,7 +17,7 @@ Mark part of an image. The part becomes a note you can write in and embed anywhe
 - Make a numbered picture: the image with a number on each region, and a legend, for a person who does not have your vault.
 - Rename, reshape, or delete a region, and undo it. When you rename a region, links to it follow.
 
-Images can come from your vault, or from web images in a note. The original image stays unchanged.
+Images can come from your vault, or from web images in a note. The original image or PDF stays unchanged.
 
 ## Annotate your first image
 
@@ -31,6 +32,14 @@ To use the region in your writing, select **Insert in <note>** in the region lis
 The embed goes into the note you last wrote in. To choose another note, select **Insert in…**; the embed goes at its end. You can also drag the region into a note, or type `![[` and the region's name.
 
 For an irregular outline, press P or select the polygon tool. Click points around the detail. To finish, click the first point, double-click, or press Enter.
+
+## Mark a page of a PDF
+
+1. Open the PDF in Obsidian and go to the page.
+2. Select the button **Mark a region on this page** above the PDF. The page opens in the editor.
+3. Mark, name and write, as on an image. The arrows above the page go to the other pages.
+
+The region belongs to the page: the link in its note opens the PDF there. The plugin never writes in the PDF. The [guide](docs/guide.md#mark-a-page-of-a-pdf) tells you more.
 
 ## Look closely at a large image
 
@@ -96,12 +105,8 @@ To change a region, tap it, then drag it or a handle. Press and hold it for its 
 - To rename, double-click the name in the list or press F2.
 - For more, right-click the region: Duplicate, Redraw shape, Open source note, or Delete region.
 
-Renaming the region note in the file explorer renames the region too.
 Deleting a region deletes its note, as Obsidian's trash setting says. Links to it stay, and show as unresolved.
-
-To take a change back, press Ctrl+Z (Cmd+Z on a Mac) or select **Undo** in the editor.
-Undo also brings back a deleted region, with everything you wrote in its note.
-Each editor tab undoes its own changes, until you close it.
+To take a change back, press Ctrl+Z (Cmd+Z on a Mac) or select **Undo** in the editor. Undo also brings back a deleted region, with everything you wrote in its note.
 
 ## If a region is not shown
 
@@ -117,18 +122,16 @@ In **Repair image regions** you see the picture before and now, with your region
 
 | Property | What it holds |
 | --- | --- |
-| `image` | The image the region is part of |
+| `image` | The image, or the page of a PDF, that the region is part of |
 | `source` | The note the image came from |
 | `shape` | The outline, in fractions of the image |
 | `region_id` | A fixed name for the region, for other plugins |
 
 The note starts with an `image-region` block that draws the crop. Write below it.
-If the plugin does not know the source note, `source` stays empty for you to fill in.
 
 ## Settings
 
 **Region folder** sets where new region notes go. The default is `Regions`.
-
 **Notice changed pictures** tells you when a picture changed under its regions. It does not see small changes, such as another digit in a table. For this, the plugin keeps a small copy of each image with regions, on this device only. Turn it off to delete the copies and your answers about changed pictures.
 
 ## Your annotations stay in your vault

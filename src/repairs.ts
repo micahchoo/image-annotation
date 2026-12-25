@@ -4,6 +4,7 @@ import type { PictureChange } from './pictures';
 import { isFile, Refused, type RegionStore } from './store';
 import { normalizePolygon, normalizeRect } from './geometry';
 import { isImage } from './image-paths';
+import { fileIn, inFile, isPdf, isPicture, pageIn, pageOfLink, pagePath, sayName, sayPath } from './page-paths';
 import { formatShape, linkTarget, linkTo, P, parseShape, propertyText, titleOf } from './region-note';
 import { DIGITS } from './pixels';
 import { swapLines } from './note-properties';
@@ -17,6 +18,8 @@ export interface Proposal {
   why: string;
   /** The image to show, with the outlines of the regions on it. */
   image?: string;
+  /** The image that a region goes to, when it is not the same for each: a PDF that is gone is one cause, and each region stays on its page. */
+  imageFor?: (region: BrokenRegion) => string;
   outlines: Geometry[];
   /** The lines it changes, when they say more than a picture. */
   lines?: Lines;
@@ -30,8 +33,8 @@ export interface Proposal {
 /** Regions with one cause, repaired by one act. */
 export interface Card { key: string; fault: Fault; title: string; reason: string; regions: BrokenRegion[]; imagePath?: string; change?: PictureChange }
 
-const nameOf = (path: string) => path.slice(path.lastIndexOf('/') + 1);
-const alike = (path: string) => nameOf(path).normalize('NFC').toLowerCase();
+const nameOf = sayName;
+const alike = (path: string) => nameOf(fileIn(path)).normalize('NFC').toLowerCase();
 const stem = (path: string) => alike(path).replace(/\.[^.]+$/, '');
 export const counted = (count: number, one: string) => `${count} ${one}${count === 1 ? '' : 's'}`;
 
@@ -54,6 +57,8 @@ export function shapesNear(text: string): Array<{ shape: string; why: string }> 
   return [];
 }
 
+/** The page of a broken region, or the image, as far as its note tells. */
+function pathOf({ imagePath, found = '' }: BrokenRegion): string { const link = linkTarget(found), page = pageOfLink(found); return imagePath ?? (isPdf(link) && page ? pagePath(link, page) : link); }
 const the = (count: number, one = 'region') => (count === 1 ? `the ${one}` : `${count} ${one}s`);
 
 /** By the note's path. The store has them in the order in which it heard of them, and after a start that is another one. */
@@ -72,14 +77,23 @@ export class RepairPlan {
     }
     for (const card of this.cards) if (card.fault === 'image') {
       const other = card.regions.find(({ takenBy }) => takenBy)?.takenBy;
-      if (other && this.app.vault.getAbstractFileByPath(card.imagePath!)) card.title = `“${nameOf(card.imagePath!)}” is two images now`;
-      card.reason = `${card.regions.length === 1 ? '1 region is' : `${card.regions.length} regions are`} part of this image.${card.imagePath?.includes('/') ? ` It ${other && this.app.vault.getAbstractFileByPath(card.imagePath) ? 'is' : 'was'} at “${card.imagePath}”.` : ' It is not in this vault.'}${other ? ` Its links now find another image with that name, “${other}”.` : ''}`;
+      if (other && this.fileAt(card.imagePath!)) card.title = `“${nameOf(card.imagePath!)}” is two images now`;
+      const pages = new Set(card.regions.map(pathOf)).size, isPage = !!pageIn(card.imagePath!);
+      if (pages > 1) card.title = `“${nameOf(fileIn(card.imagePath!))}” is missing`;
+      card.reason = `${card.regions.length === 1 ? '1 region is' : `${card.regions.length} regions are`} ${isPage ? (pages > 1 ? `on ${pages} pages of this PDF` : 'on this page') : 'part of this image'}.${card.imagePath?.includes('/') ? ` It ${other && this.fileAt(card.imagePath) ? 'is' : 'was'} at “${pages > 1 ? fileIn(card.imagePath) : sayPath(card.imagePath)}”.` : ' It is not in this vault.'}${other ? ` Its links now find another image with that name, “${sayPath(other)}”.` : ''}`;
     }
     // The image that most regions wait for comes first.
     this.cards.sort((a, b) => b.regions.length - a.regions.length);
     const inOrder = changes.map((change) => ({ ...change, regions: [...change.regions].sort((a, b) => byNote(a.region, b.region)) }));
     inOrder.sort((a, b) => b.regions.length - a.regions.length || byNote({ notePath: a.path }, { notePath: b.path }));
     this.cards.push(...inOrder.map((change) => this.pictureCard(change)));
+  }
+
+  private fileAt(path: string) { return this.app.vault.getAbstractFileByPath(fileIn(path)); }
+  /** The image, or the page of a PDF, that a link in a note leads to. */
+  private leadsTo(link: string, notePath: string): string | undefined {
+    const path = this.app.metadataCache.getFirstLinkpathDest(linkTarget(link), notePath)?.path, page = path && isPdf(path) ? pageOfLink(link) : undefined;
+    return path && page ? pagePath(path, page) : path;
   }
 
   private pictureCard(change: PictureChange): Card {
@@ -97,7 +111,7 @@ export class RepairPlan {
     const check = (region: BrokenRegion) => (text: string): void => {
       const held = propertiesIn(text);
       if (!held) throw new Refused('its properties cannot be read now');
-      if (this.app.metadataCache.getFirstLinkpathDest(linkTarget(propertyText(held[P.image])), region.notePath)?.path !== image) throw new Refused('its image was changed somewhere else');
+      if (this.leadsTo(propertyText(held[P.image]), region.notePath) !== image) throw new Refused('its image was changed somewhere else');
       // The same shape can be written in another way, such as “0.10”.
       let shape: string | undefined;
       try { shape = formatShape(parseShape(propertyText(held[P.shape])), DIGITS); } catch { /* It is no shape now. */ }
@@ -113,8 +127,8 @@ export class RepairPlan {
   private cardFor(region: BrokenRegion): Card {
     const { fault, notePath, problem } = region, title = titleOf(notePath);
     if (fault !== 'image') return { key: `${fault}:${notePath}`, fault, title, reason: problem, regions: [region], imagePath: region.imagePath };
-    const imagePath = region.imagePath ?? linkTarget(region.found ?? '');
-    return { key: `image:${imagePath}`, fault, title: `“${nameOf(imagePath)}” is missing`, reason: '', regions: [region], imagePath };
+    const imagePath = pathOf(region);
+    return { key: `image:${fileIn(imagePath)}`, fault, title: `“${nameOf(imagePath)}” is missing`, reason: '', regions: [region], imagePath };
   }
 
   /** The repairs for a card, the likeliest first. Empty when only the owner can say. */
@@ -145,7 +159,7 @@ export class RepairPlan {
   }
 
   /** The repair with an image that the owner chose. */
-  chosen(card: Card, path: string): Proposal { return this.onImage(card, path, `You chose this image.${this.others(card, path)}`, false); }
+  chosen(card: Card, path: string): Proposal { return this.onImage(card, path, `You chose this ${pageIn(path) ? 'PDF' : 'image'}.${this.others(card, path)}`, false); }
 
   private plainProposal(region: BrokenRegion): Proposal {
     const { imagePath: image, geometry } = region, shown = { image, outlines: geometry ? [geometry] : [], isSure: !!image && !!geometry };
@@ -159,7 +173,7 @@ export class RepairPlan {
     if (this.files) return this.files;
     const byName = new Map<string, TFile[]>(), byStem = new Map<string, TFile[]>(), bySize = new Map<number, TFile[]>(), uses = new Map<string, number>();
     const add = <K>(map: Map<K, TFile[]>, key: K, file: TFile) => { const held = map.get(key); if (held) held.push(file); else map.set(key, [file]); };
-    for (const file of this.app.vault.getFiles()) if (isImage(file.path)) { add(byName, alike(file.path), file); add(byStem, stem(file.path), file); add(bySize, file.stat.size, file); }
+    for (const file of this.app.vault.getFiles()) if (isImage(file.path) || isPdf(file.path)) { add(byName, alike(file.path), file); add(byStem, stem(file.path), file); add(bySize, file.stat.size, file); }
     for (const { source } of this.store.allRegions()) uses.set(source.path, (uses.get(source.path) ?? 0) + 1);
     return this.files = { byName, byStem, bySize, uses };
   }
@@ -171,22 +185,26 @@ export class RepairPlan {
 
   /** The image that a link without quotation marks names. With a comma in it that can be two: the text of the note tells which. */
   private linkProposals(card: Card): Proposal[] {
+    const [{ found = '', notePath }] = card.regions, to = this.app.metadataCache.getFirstLinkpathDest(linkTarget(found), notePath)?.path;
+    if (to && isPdf(to) && pageOfLink(found) === undefined) return [this.onImage(card, pagePath(to, 1), 'The note names this PDF, but no page. This is its first page. Look if the outline fits.', false)];
     const [region] = card.regions, link = linkTarget(region.found ?? ''), leads = (to: string) => this.app.metadataCache.getFirstLinkpathDest(to, region.notePath)?.path;
-    const named = link ? [region.imagePath, leads(link), leads(link.replace(/, /g, ','))].filter((path) => path !== undefined && isImage(path)) : [];
-    return [...new Set(named)].map((path) => this.onImage(card, path!, 'The note names this image.', !link.includes(','), true));
+    const named = link ? [region.imagePath, leads(link), leads(link.replace(/, /g, ','))].flatMap((path) => { const page = pageOfLink(region.found ?? ''), named = path && isPdf(path) && page ? pagePath(path, page) : path; return named && isPicture(named) ? [named] : []; }) : [];
+    return [...new Set(named)].map((path) => this.onImage(card, path, 'The note names this image.', !link.includes(','), true));
   }
 
   private imageProposals(card: Card): Proposal[] {
-    const [region] = card.regions, { byName, byStem, bySize } = this.index(), found = new Map<string, Proposal>();
-    const add = (path: string, why: string) => { if (!found.has(path)) found.set(path, this.onImage(card, path, `${why}${this.others(card, path)}`, false)); };
+    const kind = card.imagePath && pageIn(card.imagePath) ? 'PDF' : 'image', [region] = card.regions, { byName, byStem, bySize } = this.index(), found = new Map<string, Proposal>();
+    const page = card.imagePath && pageIn(card.imagePath);
+    // A page can only be a page, and an image an image: the outlines fit nothing else.
+    const add = (file: string, why: string) => { const path = card.imagePath ? inFile(card.imagePath, fileIn(file)) : file; if (isPdf(fileIn(path)) !== !!page) return; if (!found.has(path)) found.set(path, this.onImage(card, path, `${why}${this.others(card, path)}`, false)); };
     const last = this.store.lastKnown(region.notePath)?.image;
     if (card.imagePath) {
-      if (this.app.vault.getAbstractFileByPath(card.imagePath)) add(card.imagePath, 'It is the image that the regions were on.');
+      if (this.fileAt(card.imagePath)) add(card.imagePath, `It is the ${kind} that the regions were on.`);
       const size = this.store.sizeOf(card.imagePath), named = byName.get(alike(card.imagePath)) ?? [], same = named.filter((file) => size !== undefined && file.stat.size === size);
       for (const { path } of same) add(path, 'It has the same name and the same size in bytes. Look if the outlines fit.');
-      if (card.regions.length === 1 && last && this.app.vault.getAbstractFileByPath(last)) add(last, 'It is the image that the note had before.');
+      if (card.regions.length === 1 && last && this.fileAt(last)) add(last, `It is the ${kind} that the note had before.`);
       const sized = (size && bySize.get(size)) || [];
-      const addSized = () => { for (const { path } of sized) add(path, sized.length === 1 ? 'It has the same size in bytes. It can be the same image with a new name. Look if the outlines fit.' : `It is one of ${sized.length} images with the same size in bytes.`); };
+      const addSized = () => { for (const { path } of sized) add(path, sized.length === 1 ? `It has the same size in bytes. It can be the same ${kind} with a new name. Look if the outlines fit.` : `It is one of ${sized.length} ${kind}s with the same size in bytes.`); };
       // One image of that size says more than a name; many say less.
       if (sized.length === 1) addSized();
       for (const { path } of named) add(path, size === undefined ? 'It has the same name. Look if the outlines fit.' : 'It has the same name, but it is a different file. Look if the outlines fit.');
@@ -197,13 +215,15 @@ export class RepairPlan {
   }
 
   private onImage(card: Card, path: string, why: string, isSure: boolean, isNamed = false): Proposal {
+    const isPage = !!pageIn(path), imageFor = (region: BrokenRegion) => (isPage && card.fault === 'image' && pageIn(pathOf(region)) ? inFile(pathOf(region), fileIn(path)) : path), shown = card.regions.filter((region) => imageFor(region) === path), pages = new Set(card.regions.map(imageFor)).size;
     return {
-      action: 'Use this image', why, image: path, isSure, outlines: card.regions.flatMap(({ geometry }) => (geometry ? [geometry] : [])).slice(0, 200),
+      action: pages > 1 ? 'Use this PDF' : isPage ? 'Use this page' : 'Use this image', why: pages > 1 ? `${why} Each region stays on its page. You see one of the ${pages} pages.` : why, image: path, imageFor, isSure, outlines: shown.flatMap(({ geometry }) => (geometry ? [geometry] : [])).slice(0, 200),
       edit: (region) => (text) => setProperty(text, P.image, region.found ?? '', (old) => {
-        if (!this.app.vault.getAbstractFileByPath(path)) throw new Refused(`“${path}” is not in the vault any more. Choose an image again`);
-        const leadsTo = (link: string) => this.app.metadataCache.getFirstLinkpathDest(linkTarget(link), region.notePath)?.path === path;
+        const path = imageFor(region);
+        if (!this.fileAt(path)) throw new Refused(`“${sayPath(path)}” is not in the vault any more. Choose an image again`);
+        const leadsTo = (link: string) => this.leadsTo(link, region.notePath) === path;
         if (isNamed && !leadsTo(old)) throw new Refused('its link names another image');
-        if (region.fault === 'link' && leadsTo(old)) return linkTo(old, linkTarget(old));
+        if (region.fault === 'link' && leadsTo(old)) return pageIn(path) ? old : linkTo(old, linkTarget(old));
         const lead = (to: string) => linkTo(linkTarget(old) ? old : '', to);
         // The same link again would say nothing. With its folder it says that the owner means this image.
         const links = [this.store.linkText(path, region.notePath), ...(region.fault === 'image' ? [path, `/${path}`] : [])].map(lead), link = links.find((next) => region.fault !== 'image' || next !== old) ?? links[0];

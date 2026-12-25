@@ -54,6 +54,10 @@ describe('the page', () => {
     const tall = { width: 1500, height: 3000 }, few = pageOf(wish({ image: tall }), wide)!, many = pageOf(wish({ image: tall, entries: Array.from({ length: 60 }, (_, n) => entry(n, undefined, 'word '.repeat(40))) }), wide)!;
     expect(few.badges.every(({ x }) => x > few.image.x + few.image.width)).toBe(true); expect(many.badges.every(({ y }) => y > many.image.y + many.image.height)).toBe(true); isTidy(few); isTidy(many);
   });
+  it('writes Arabic near its number, with one edge for its name and its text', () => {
+    const { lines, badges, width } = pageOf(wish({ entries: [{ ...entry(1, undefined, 'التلال خلف القرية القديمة'), title: 'التلال' }] }), wide)!, own = lines.filter(({ isRight }) => isRight), edges = new Set(own.map(({ x }) => Math.round(x)));
+    expect(own).toHaveLength(2); expect(edges.size).toBe(1); expect(Math.min(...own.map(({ x, text, size }) => x - wide(text, size))) - badges[0].x).toBeLessThan(width / 20);
+  });
   it('writes Arabic from the right', () => { const { lines } = pageOf(wish({ entries: [entry(1, undefined, 'التلال خلف')] }), wide)!; expect(lines.find(({ text }) => text.startsWith('الت'))!.isRight).toBe(true); expect(lines[0].isRight).toBe(false); });
   it('breaks a word that is wider than the line', () => { expect(wrap('abcdefgh ij', 4, (text) => text.length)).toEqual(['abcd', 'efgh', 'ij']); expect(wrap('a\n\nb', 4, (text) => text.length)).toEqual(['a', '', 'b']); });
   it('gives the same in words', () => { expect(legendText(wish({ from: 'Source: https://x.org', entries: [entry(1, undefined, 'Words.'), entry(2)] }))).toBe('The harbour\n\n1. Region 1\nWords.\n\n2. Region 2\n\nSource: https://x.org\n'); });

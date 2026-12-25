@@ -3,6 +3,7 @@ import type { Answer, Geometry, Region } from './types';
 import { STEPS } from './history';
 import { isFile, Refused, type RegionStore } from './store';
 import { formatShape } from './region-note';
+import { fileIn, movedPath } from './page-paths';
 import { DIGITS } from './pixels';
 import { greyOfSmall, readPicture, type Picture, type Unread } from './picture-read';
 import type { Shelf } from './picture-shelf';
@@ -54,7 +55,8 @@ interface Host {
   canTell?(): boolean;
   /** What `changes` gives is not what it was. */
   changed(): void;
-  read?(app: App, file: TFile): Promise<Picture | Unread>;
+  /** `path` is that of the file, or of a page in it. */
+  read?(app: App, file: TFile, path: string): Promise<Picture | Unread>;
   grey?: typeof greyOfSmall;
 }
 
@@ -124,10 +126,9 @@ export class Pictures {
 
   renamed(oldPath: string, path: string): void {
     if (!this.isStarted) { this.early.push([oldPath, path]); return; }
-    const image = this.images.get(oldPath);
-    if (image) { this.images.delete(oldPath); this.images.set(path, { ...image, path }); this.keep(this.shelf.drop('images', oldPath)); this.keep(this.shelf.put('images', path, { ...image, path })); }
-    const held = this.held.get(oldPath); if (held) { this.held.delete(oldPath); this.held.set(path, held); }
-    for (const record of this.regions.values()) if (record.path === oldPath) { record.path = path; this.save(record); }
+    for (const [from, image] of [...this.images]) if (fileIn(from) === oldPath) { const to = movedPath(from, oldPath, path); this.images.delete(from); this.images.set(to, { ...image, path: to }); this.keep(this.shelf.drop('images', from)); this.keep(this.shelf.put('images', to, { ...image, path: to })); }
+    for (const [from, held] of [...this.held]) if (fileIn(from) === oldPath) { this.held.delete(from); this.held.set(movedPath(from, oldPath, path), held); }
+    for (const record of this.regions.values()) if (fileIn(record.path) === oldPath) { record.path = movedPath(record.path, oldPath, path); this.save(record); }
   }
 
   /**
@@ -174,8 +175,8 @@ export class Pictures {
     const record = this.regions.get(region.id);
     if (!record?.drawn.some(({ said }) => said && !said.isRight)) return undefined;
     const image = this.images.get(region.source.path), shape = shapeText(region.geometry), held = image && this.heldBy(region, shape), said = held?.said;
-    if (!said || held.on.includes(image!.hash) || said.now !== image!.hash || said.isRight || !isFile(this.app.vault.getAbstractFileByPath(image!.path))) return undefined;
-    const from = record.path !== image!.path && this.app.vault.getAbstractFileByPath(record.path) ? record.path : undefined;
+    if (!said || held.on.includes(image!.hash) || said.now !== image!.hash || said.isRight || !this.fileAt(image!.path)) return undefined;
+    const from = record.path !== image!.path && this.fileAt(record.path) ? record.path : undefined;
     return { shape, on: this.measure(held), from, said, image: image!, isOpen: !this.current(image!.path) };
   }
   private heldBy({ id }: Region, shape: string): Drawn | undefined { return this.regions.get(id)?.drawn.find((held) => held.shape === shape); }
@@ -189,9 +190,9 @@ export class Pictures {
   isAt(path: string, hash: string): boolean { return this.current(path)?.hash === hash; }
   /** Reads the file again. True when it still holds the picture that was looked at. */
   async isStill(path: string, hash: string): Promise<boolean> {
-    const file = this.app.vault.getAbstractFileByPath(path);
-    if (!isFile(file) || !this.isAt(path, hash)) return false;
-    const picture = await this.read(file);
+    const file = this.fileAt(path);
+    if (!file || !this.isAt(path, hash)) return false;
+    const picture = await this.read(file, path);
     return typeof picture !== 'string' && picture.hash === hash;
   }
 
@@ -253,7 +254,8 @@ export class Pictures {
 
   // The work -----------------------------------------------------------------
 
-  private stampAt(path: string): string | undefined { const file = this.app.vault.getAbstractFileByPath(path); return isFile(file) ? stampOf(file) : undefined; }
+  private fileAt(path: string): TFile | undefined { const file = this.app.vault.getAbstractFileByPath(fileIn(path)); return isFile(file) ? file : undefined; }
+  private stampAt(path: string): string | undefined { const file = this.fileAt(path); return file && stampOf(file); }
   /** Remembers which picture a file held at that size and date. */
   private hold({ path, size, mtime, hash }: ImageRecord): void {
     const held = this.held.get(path) ?? new Map<string, string>(); held.set(`${size} ${mtime}`, hash);
@@ -262,12 +264,12 @@ export class Pictures {
   }
   /** What is known of a file, when the file is as it was then. */
   private current(path: string): ImageRecord | undefined {
-    const file = this.app.vault.getAbstractFileByPath(path), image = this.images.get(path);
-    return isFile(file) && image && image.size === file.stat.size && image.mtime === file.stat.mtime ? image : undefined;
+    const file = this.fileAt(path), image = this.images.get(path);
+    return file && image && image.size === file.stat.size && image.mtime === file.stat.mtime ? image : undefined;
   }
   private needs(path: string, regions?: Region[]): boolean {
-    const file = this.app.vault.getAbstractFileByPath(path);
-    if (!isFile(file) || this.unread.get(path)?.stamp === stampOf(file)) return false;
+    const file = this.fileAt(path);
+    if (!file || this.unread.get(path)?.stamp === stampOf(file)) return false;
     const image = this.current(path);
     return !image || (regions ?? this.store.regionsForImage(path)).some((region) => this.isOpen(region, image));
   }
@@ -304,7 +306,7 @@ export class Pictures {
       const rests = this.restOf(path);
       if (rests > 0) { wait = Math.min(wait, rests); continue; }
       const start = performance.now();
-      const file = this.app.vault.getAbstractFileByPath(path), stamp = isFile(file) ? stampOf(file) : '';
+      const stamp = this.stampAt(path) ?? '';
       const read = await this.work(path).catch(() => { this.unread.set(path, { stamp, why: 'damaged' }); return 'damaged' as const; });
       if (read === 'part' || read === 'changing') wait = Math.min(wait, 60_000);
       if (isKnown(paths[index + 1] ?? '') === 1) this.tell();
@@ -321,7 +323,7 @@ export class Pictures {
     return reads.length < 2 ? 0 : reads.at(-1)! + Math.min(300_000, QUIET * 2 ** reads.length) - now;
   }
 
-  private read(file: TFile): Promise<Picture | Unread> { return (this.host.read ?? readPicture)(this.app, file); }
+  private read(file: TFile, path: string): Promise<Picture | Unread> { return (this.host.read ?? readPicture)(this.app, file, path); }
 
   /** Reads one picture, and finds out what it means for its regions. Two that ask at once get one answer. */
   private work(path: string): Promise<'same' | 'changed' | 'part' | Unread> {
@@ -332,11 +334,11 @@ export class Pictures {
     return work;
   }
   private async reading(path: string): Promise<'same' | 'changed' | 'part' | Unread> {
-    const file = this.app.vault.getAbstractFileByPath(path);
-    if (!isFile(file)) return 'same';
+    const file = this.fileAt(path);
+    if (!file) return 'same';
     const stamp = stampOf(file), part = this.parts.get(path), late = part?.stamp === stamp ? part : undefined;
     if (late && Date.now() < late.until) return 'part';
-    const picture = late?.picture ?? await this.read(file);
+    const picture = late?.picture ?? await this.read(file, path);
     if (this.isStopped) return 'same';
     if (!late && this.images.has(path)) this.reads.set(path, [...this.reads.get(path) ?? [], Date.now()]);
     if (typeof picture === 'string') {
@@ -346,7 +348,7 @@ export class Pictures {
       if (isLast) { this.unread.set(path, { stamp, why: picture }); this.host.changed(); }
       return picture;
     }
-    if (stampOf(file) !== stamp || this.app.vault.getAbstractFileByPath(path) !== file) return 'changing';
+    if (stampOf(file) !== stamp || this.fileAt(path) !== file) return 'changing';
     this.parts.delete(path);
     if (picture.isPart && !late && this.parts.size < PARTS) { this.parts.set(path, { stamp, until: Date.now() + PART, picture }); return 'part'; }
     this.changing.delete(path); if (this.unread.delete(path)) this.host.changed();

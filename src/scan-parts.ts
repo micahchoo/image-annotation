@@ -7,8 +7,6 @@ import { threadOf } from './thread';
  * the whole file again for each part that a scroll brings into view: with 140 million pixels every such frame took a second.
  */
 export const HEAVY = 64e6;
-/** The longest side of the coarse copy of the whole image. */
-const COARSE = 4096;
 /** Pixels of a sharp part. It is several views large, so that a small scroll needs no other one. 64 MB. */
 const PART = 16e6, MOST = 64e6;
 /** Milliseconds of rest before a part is asked for, and after one that failed. */
@@ -21,7 +19,13 @@ export interface Opener { open(cut: Cut): Promise<ImageBitmap>; close(): void }
 
 /** How much is drawn at once. `least` and `most` are pixels of a part, `times` how many views it holds, `room` how far beyond the view it must reach, `top` the finest level. */
 export interface Amount { least: number; most: number; times: number; room: number; top: number }
-const EDITOR: Amount = { least: PART, most: MOST, times: 4, room: 0.25, top: 1 };
+/** The amounts of the editor. `coarse` is the longest side of the copy of the whole image. */
+export interface EditorAmount extends Amount { coarse: number }
+const EDITOR: EditorAmount = { least: PART, most: MOST, times: 4, room: 0.25, top: 1, coarse: 4096 };
+/** A page of a PDF is drawn when it is wanted, so it is sharp at each zoom. The page of Obsidian draws it, and not a thread, so a part is smaller. */
+export const PAGE: EditorAmount = { ...EDITOR, least: 6e6, most: 32e6, top: 16, coarse: 1800 };
+/** As much as Obsidian's own PDF view draws on a phone. */
+export const PHONE_PAGE: EditorAmount = { ...PAGE, least: 2e6, most: 5e6, times: 2, room: 0.1, coarse: 1600 };
 
 /**
  * The part to draw for a view, or undefined when `have` is enough. `scale` is pixels of the screen for one of the image,
@@ -67,10 +71,11 @@ export interface ScanOptions {
   opener: Promise<Opener>;
   /** What is in view, and pixels of the screen for one of the image. */
   view: () => { part: Box; scale: number } | undefined;
-  /** The coarse copy is there, or it cannot be made and the browser's own image is back. */
-  ready: (coarse: HTMLCanvasElement | undefined) => void;
+  /** The coarse copy is there, or it cannot be made, and why, and the browser's own image is back. */
+  ready: (coarse: HTMLCanvasElement | undefined, problem?: unknown) => void;
   /** A sharp part could not be made. */
   failed: () => void;
+  amount?: EditorAmount;
 }
 
 /**
@@ -83,7 +88,7 @@ export class ScanParts {
   private isOpening = false; private isEnded = false; private timer?: number; private failedAt = -AGAIN; private isTold = false;
 
   constructor(private readonly options: ScanOptions) {
-    const { stage, image, size } = options, { width, height } = size, level = Math.min(1, COARSE / Math.max(width, height));
+    const { stage, image, size } = options, { width, height } = size, { coarse, top } = options.amount ?? EDITOR, level = Math.min(top, coarse / Math.max(width, height));
     image.classList.add('is-behind'); image.after(this.whole, this.sharp);
     void (async () => {
       try {
@@ -91,9 +96,9 @@ export class ScanParts {
         const part = await this.opener.open({ x: 0, y: 0, width, height, level });
         if (this.isEnded) { part.close(); return; }
         draw(this.whole, part); this.coarse = level; stage.classList.add('has-parts'); options.ready(this.whole); this.follow();
-      } catch {
+      } catch (problem) {
         if (this.isEnded) return;
-        this.end(); options.ready(undefined);
+        this.end(); options.ready(undefined, problem);
       }
     })();
   }
@@ -105,7 +110,7 @@ export class ScanParts {
     this.timer = window.setTimeout(() => void this.look(), Math.max(REST, this.failedAt + AGAIN - performance.now()));
   }
   private async look() {
-    const { options } = this, view = options.view(), cut = view && cutFor(view.part, options.size, view.scale, this.coarse, this.have);
+    const { options } = this, view = options.view(), cut = view && cutFor(view.part, options.size, view.scale, this.coarse, this.have, options.amount);
     // So far away the coarse copy is as good. The part stays, because the next step can need it.
     if (!cut || !this.opener || this.isOpening) return;
     this.isOpening = true;

@@ -102,7 +102,7 @@ If the comparison is longer than the tab, the wheel scrolls the tab. On a phone,
 
 **Write what you see.** The words below an image are the text of its region note. Select the name of the region to open that note beside the images. On a phone, the note opens in a tab of its own.
 
-**Keep the comparison.** Select **Keep in a note**. You get a normal note with one embed for each region, such as `![[Seal of 1201]]`, and you can write between them. A region that the plugin cannot read is in the note too, and is shown there when you have repaired it. The note works without this plugin's comparison: it shows the regions one below the other. From then on, the tab shows the regions of that note. **Add…** puts the new region at the end of the note. **Take away** takes a region out of the tab, and the note keeps it.
+**Keep the comparison.** Select **Keep in a note**. You get a normal note with one embed for each region, such as `![[Seal of 1201]]`, and you can write between them. A region that the plugin cannot read is in the note too, and is shown there when you have repaired it. If the note of a region is gone, a notice says so. The note works without this plugin's comparison: it shows the regions one below the other. From then on, the tab shows the regions of that note. **Add…** puts the new region at the end of the note. **Take away** takes a region out of the tab, and the note keeps it.
 
 A comparison that you do not keep stays in its tab, also after Obsidian starts again. It is gone when you close the tab.
 
@@ -124,7 +124,7 @@ A person who does not have your vault cannot see your regions. A **numbered pict
 | **Web address** | For a web image: the address below the legend. A password in it and the part after a question mark are left out. Clear the field to show no address |
 | The boxes | Clear a box to leave a region out |
 
-4. Select **Save picture**. The new file is beside the image, and opens in a tab. If the disk is full, a part of a file can stay there: delete it. For a web image, it goes where Obsidian puts attachments.
+4. Select **Save picture**. The new file is beside the image, and opens in a tab. For a page of a PDF, it is beside the PDF. For a web image, it goes where Obsidian puts attachments.
 
 **Copy picture** puts the picture on the clipboard, to paste in a mail or a document. Obsidian on a phone cannot do this. **Copy text** copies the legend as plain text.
 
@@ -156,6 +156,42 @@ The editor opens in a tab with the region selected.
 To delete a region, select it and press Delete, or right-click it and select **Delete region**.
 The editor tells you how many notes link to it. The region note goes to the trash, following Obsidian's trash setting.
 Links to it stay, and show as unresolved. If Obsidian is set to delete files permanently, the plugin asks you first.
+
+## Mark a page of a PDF
+
+Obsidian can link to a page of a PDF, or to text that you select in it. It cannot link to a figure, a stamp or a handwritten line, and a scan often has no text to select. With this plugin you mark the part itself.
+
+There are four ways to open a page in the editor:
+
+- Open the PDF in Obsidian and select **Mark a region on this page** in the header of its tab. The page that you see most of opens.
+- Run **Image Annotation: Mark a page of a PDF**. If a PDF is in front, its page opens. If not, choose a PDF: those that your note shows or links to come first.
+- Right-click a PDF in the file list and select **Mark a page of this PDF**. The plugin asks for the page.
+- Select the button on the crop of a region that is on the page.
+
+In the editor, all is as with an image. Above the page are also:
+
+| To do this | Do this |
+| --- | --- |
+| Go to the page before or after | Select the arrows, or press Page Up or Page Down while you see the whole page |
+| Go to another page | Type its number and press Enter |
+| Read the PDF at this page | Select **Open the PDF at this page** |
+
+If another tab shows that page already, the editor goes to that tab.
+A large page can take some seconds. The editor says “Opening page 4…” below the arrows. If you begin to draw or change something before the page is there, the page that you work on stays, and the editor says so. Select the arrow again when you are ready.
+
+**What the note holds.** The region belongs to the page of the PDF: `image: "[[paper.pdf#page=3]]"`. The link opens the PDF at that page, and the backlinks of the PDF show all its region notes. The plugin makes no image file of the page, and never writes in the PDF.
+A page has no pixels of its own. The plugin counts 300 to the inch, so a sheet of A4 is 2479 × 3508 pixels, and 100% is as large as a scan with that resolution. Text and lines stay sharp at each zoom. A photo in the PDF is as sharp as it was put in.
+
+**Where the region shows.** In its note and in embeds, among the crops of **Browse image regions**, in a comparison and in a numbered picture, which is saved beside the PDF. Obsidian's own view of the PDF does not show the regions, because plugins have no public way to draw there.
+
+**When the PDF changes.**
+
+- If you rename or move it in Obsidian, the regions follow. If this was done outside Obsidian, **Repair image regions** proposes PDFs with the same name or the same size. One button leads all regions of that PDF to it, and each stays on its page.
+- If a new version replaces the file, a region stays on the page with the same number. The plugin compares each page that has regions, and [asks you about those that look different](#if-a-picture-changes-under-its-regions). If a page was added before yours, change the number of the page in the `image` property.
+- If the PDF has fewer pages now and yours is gone, the crop and the editor say so. A shape that you began there is kept on this device, and comes back when the page does.
+
+These PDFs cannot be opened: one with a password, one that is damaged, and one of which only a part is there. The plugin says which it is. On a phone, a PDF of more than 100 MB is not opened.
+If you use a version of this plugin before 0.12.0 on another device, it does not show these regions. It does not change their notes. Update the plugin there.
 
 ## Look closely at a large image
 
@@ -274,6 +310,7 @@ A notice tells you once. If the image was not there since Obsidian started, the 
 | What happened | What the plugin proposes |
 | --- | --- |
 | The image was renamed or moved outside Obsidian, or deleted | An image with the same name, or with the same size in bytes. You can choose another |
+| The link leads to a PDF and names no page | The first page. Look if the outline fits, or write the page in the link: `[[paper.pdf#page=3]]` |
 | The shape cannot be read, or goes outside the image | The shape you wrote without its fault, the shape it had before, or the whole image |
 | Another image now has the name of an image that is gone | That image, or another. You decide |
 | The note has no `region_id` | The one it had, or a new one |
@@ -368,6 +405,7 @@ Press **?** in the editor, or select **All keys**, to see this table there. On a
 | 0 | See the whole image. Again: go back |
 | 1 | See the image at 100%, one pixel for one. Again: go back |
 | Z | See the selected region close up, at 200% or less. Again: go back |
+| Page Up / Page Down | In a PDF: go to the page before or after, while you see the whole page |
 | ? | Show this table |
 
 ### While you draw
@@ -460,7 +498,7 @@ Web images must have a direct image URL. Supported formats are PNG, JPEG, WebP, 
 The plugin first asks the server for the image size and rejects declared sizes above 40 MB.
 If the server omits or rejects that request, the plugin checks the downloaded bytes instead.
 This fallback does not cap network transfer or peak memory use.
-Local SVG images also work. Video and audio annotation are not supported.
+Local SVG images and pages of PDFs also work. Video and audio annotation are not supported.
 
 ## Upgrading from 0.1
 

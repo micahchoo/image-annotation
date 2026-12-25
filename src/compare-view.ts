@@ -7,6 +7,7 @@ import { MOST } from './compare-sight';
 import { freeNoteName } from './note-names';
 import { onePress, once } from './one-press';
 import { DeviceCutter } from './region-cutter';
+import { counted } from './repairs';
 import { excerpt, titleOf } from './region-note';
 import { isFile, Refused } from './store';
 
@@ -48,7 +49,7 @@ export class CompareView extends ItemView {
     const { app, plugin } = this, file = (path: string) => { const found = app.vault.getAbstractFileByPath(path); return isFile(found) ? found : undefined; };
     this.table = new CompareTable(this.contentEl, {
       regions: () => (plugin.isReady ? this.regions() : undefined),
-      size: (path) => plugin.imageSize(plugin.resourceUrl(path)),
+      size: (path) => plugin.imageSize(path),
       words: async (path) => { const note = file(path); return note ? excerpt(await app.vault.cachedRead(note), Infinity) : ''; },
       pixels: (ready) => new CompareParts(plugin.images, new DeviceCutter(), ready),
       openNote: ({ notePath }) => plugin.run(() => this.openBeside(notePath)),
@@ -97,7 +98,7 @@ export class CompareView extends ItemView {
   /** Writes a note that embeds the regions, where Obsidian puts new notes. From then on, the tab shows what that note shows. */
   private async keep() {
     if (this.isKeeping) return;
-    const { app, plugin: { store } } = this, /* A region that cannot be read has a note too, and an embed needs no more. */ regions = this.refs().flatMap(({ id, note }) => store.getRegion(id) ?? store.regionAt(note) ?? []);
+    const { app, plugin: { store } } = this, refs = this.refs(), /* A region that cannot be read has a note too, and an embed needs no more. */ regions = refs.flatMap(({ id, note }) => store.getRegion(id) ?? store.regionAt(note) ?? (isFile(app.vault.getAbstractFileByPath(note)) ? { notePath: note } : [])), left = refs.length - regions.length;
     if (!regions.length) throw new Refused('there is no region to keep.');
     this.isKeeping = true;
     try {
@@ -105,7 +106,7 @@ export class CompareView extends ItemView {
       await app.vault.create(notePath, noteOf(regions.map((region) => this.plugin.embedText(region, notePath))));
       // The regions that cannot be shown now stay in the tab until it reads the note.
       this.changed({ regions: this.chosen.regions, note: notePath });
-      new Notice(`“${titleOf(notePath)}” keeps this comparison. Write in it what you see.`);
+      new Notice(`“${titleOf(notePath)}” keeps this comparison. Write in it what you see.${left ? ` ${counted(left, 'region')} ${left === 1 ? 'is' : 'are'} not in it, because the ${left === 1 ? 'note is' : 'notes are'} not in the vault any more.` : ''}`);
       if (!Platform.isPhone) await this.openBeside(notePath, true);
     } finally { this.isKeeping = false; }
   }

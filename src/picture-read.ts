@@ -1,6 +1,8 @@
 import { Platform, type App, type TFile } from 'obsidian';
 import type { Grey } from './picture-lay';
 import { FINE, SMALL } from './picture-match';
+import { pageIn } from './page-paths';
+import { letGo, type PdfPages } from './pdf-pages';
 
 /** A picture as its file has it now. */
 export interface Picture { hash: string; width: number; height: number; /** A small copy, as a JPEG. */ small: ArrayBuffer; copy: Grey; /** The file has no end, so more of it can come. */ isPart?: boolean }
@@ -90,13 +92,39 @@ export async function readPicture(app: App, file: TFile): Promise<Picture | Unre
       let bitmap: ImageBitmap | undefined;
       if (file.extension.toLowerCase() !== 'svg') bitmap = await createImageBitmap(blob, { resizeWidth: Math.max(1, Math.round(width * scale)), resizeHeight: Math.max(1, Math.round(height * scale)), resizeQuality: 'high' }).catch(() => undefined);
       if (!bitmap) await image.decode();
-      const fine = drawn(bitmap ?? image, width, height, FINE), tiny = drawn(fine, fine.width, fine.height, SMALL);
+      const fine = drawn(bitmap ?? image, width, height, FINE), small = await smallOf(fine);
       bitmap?.close();
-      const jpeg = await new Promise<Blob | null>((resolve) => tiny.toBlob(resolve, 'image/jpeg', .85));
-      if (!jpeg) return 'damaged';
-      return { hash, width, height, small: await jpeg.arrayBuffer(), copy: greyOf(fine), ...(end === undefined ? { isPart: true } : {}) };
+      if (!small) return 'damaged';
+      return { hash, width, height, small, copy: greyOf(fine), ...(end === undefined ? { isPart: true } : {}) };
     });
   } catch { return 'damaged'; }
+}
+
+const smallOf = async (fine: HTMLCanvasElement): Promise<ArrayBuffer | undefined> => { const tiny = drawn(fine, fine.width, fine.height, SMALL); return (await new Promise<Blob | null>((resolve) => tiny.toBlob(resolve, 'image/jpeg', .85)))?.arrayBuffer(); };
+
+/**
+ * Reads pages of PDFs as `readPicture` reads images. A page is named by all bytes of its PDF and its number, because two devices
+ * draw the same page with other pixels. So each change of a PDF asks again for its pages, and a page that looks the same is still right.
+ */
+export function pageReader(pages: () => PdfPages): (app: App, file: TFile, path: string) => Promise<Picture | Unread> {
+  /** A PDF with many marked pages is read once. */
+  let last: { of: string; hash: string; isPart: boolean } | undefined;
+  return async (app, file, path) => {
+    const { size, mtime } = file.stat, of = `${file.path} ${size} ${mtime}`, page = pageIn(path)?.page;
+    if (!page) return 'damaged';
+    if (size > limits().bytes) return 'large';
+    if (last?.of !== of) {
+      const all = await app.vault.readBinary(file);
+      if (file.stat.size !== size || file.stat.mtime !== mtime || all.byteLength !== size) return 'changing';
+      // The last words of a PDF. A sync that writes a file in parts brings them last.
+      last = { of, hash: await hashOf(all), isPart: !new TextDecoder('latin1').decode(all.slice(-2048)).includes('%%EOF') };
+    }
+    const { hash, isPart } = last;
+    try {
+      const { width, height } = await pages().size(path), canvas = await pages().draw(path, { x: 0, y: 0, width, height, level: Math.min(1, FINE / Math.max(width, height)) });
+      try { const fine = drawn(canvas, canvas.width, canvas.height, FINE), small = await smallOf(fine); return small ? { hash: await hashOf(new TextEncoder().encode(`${hash} page ${page}`)), width, height, small, copy: greyOf(fine), ...(isPart ? { isPart } : {}) } : 'damaged'; } finally { letGo(canvas); }
+    } catch { return 'damaged'; }
+  };
 }
 
 /** The grey values of a small copy. */

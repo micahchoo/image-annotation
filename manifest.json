@@ -1,7 +1,7 @@
 {
   "id": "image-annotation",
   "name": "Image Annotation",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "minAppVersion": "1.13.0",
   "description": "Mark image regions, add captions, and attach them to notes.",
   "author": "Micah",

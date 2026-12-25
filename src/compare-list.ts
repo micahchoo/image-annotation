@@ -1,6 +1,7 @@
 import type { App, TFile } from 'obsidian';
 import type { Compared } from './compare-table';
 import { shortName } from './note-names';
+import { fileIn, sayPath } from './page-paths';
 import { titleOf } from './region-note';
 import type { RegionStore } from './store';
 import { isFile } from './store';
@@ -35,7 +36,7 @@ export function comparedOf(app: App, store: RegionStore, ref: Ref): Compared {
   const { notePath } = region, about = { key: ref.id, notePath, title: titleOf(notePath) };
   if ('problem' in region) return { ...about, ...(region.imagePath ? { image: region.imagePath } : {}), problem: region.problem };
   const { source: { path }, geometry } = region;
-  return { ...about, image: path, geometry, ...(fileAt(app, path) ? {} : { problem: `The image “${path}” is not in this vault.` }) };
+  return { ...about, image: path, geometry, ...(fileAt(app, fileIn(path)) ? {} : { problem: `The image “${sayPath(path)}” is not in this vault.` }) };
 }
 
 /** The text of the note that keeps a comparison: an embed of each region, which shows its crop and its words also without this tab. */

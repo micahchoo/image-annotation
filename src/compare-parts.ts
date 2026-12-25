@@ -1,4 +1,5 @@
 import type { Size } from './pixels';
+import { isDrawn } from './page-paths';
 import type { ImageFiles, NoCrop } from './region-crops';
 import type { PartCutter } from './region-cutter';
 import { cutFor, type Amount, type Cut } from './scan-parts';
@@ -8,7 +9,7 @@ import type { Box } from './sight';
 const COARSE = 1e6;
 /** A sharp part is a view and a quarter of it on each side. All of them together are a few screens, whatever the images. */
 const AMOUNT: Amount = { least: 0, most: 12e6, times: 2.25, room: 0.1, top: 1 };
-/** An SVG has no pixels of its own, so it can be drawn sharper. */
+/** An SVG and a page of a PDF have no pixels of their own, so they can be drawn sharper. */
 const DRAWN: Amount = { ...AMOUNT, top: 16 };
 /** Milliseconds without work after which the open image is let go. An open image takes four bytes for each pixel. */
 const IDLE = 3000;
@@ -50,9 +51,9 @@ export class CompareParts {
   private fileOf(path: string) { const stamp = this.files.stamp(path); return stamp === undefined ? undefined : `${path} ${stamp}`; }
   /** The next piece that a place needs. Undefined when it has all. */
   private missing(wish: Wish): { kind: 'coarse' | 'sharp'; cut: Cut } | undefined {
-    const { key, path, size, view, scale } = wish, held = this.held.get(key), file = this.fileOf(path), isDrawn = /\.svg$/i.test(path);
+    const { key, path, size, view, scale } = wish, held = this.held.get(key), file = this.fileOf(path), isSharp = isDrawn(path);
     if (file === undefined || this.closed.has(file)) return undefined;
-    const now = held?.from === this.from(wish) ? held : undefined, amount = isDrawn ? DRAWN : AMOUNT, level = Math.min(amount.top, Math.sqrt(COARSE / (size.width * size.height)));
+    const now = held?.from === this.from(wish) ? held : undefined, amount = isSharp ? DRAWN : AMOUNT, level = Math.min(amount.top, Math.sqrt(COARSE / (size.width * size.height)));
     if (!now?.coarse) return { kind: 'coarse', cut: { x: 0, y: 0, width: size.width, height: size.height, level } };
     const cut = isSeen(view) ? cutFor(view, size, scale, now.coarse.cut.level, now.sharp?.cut, amount) : undefined;
     return cut && { kind: 'sharp', cut };

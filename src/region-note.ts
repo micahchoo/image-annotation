@@ -2,6 +2,7 @@ import type { BrokenRegion, Geometry, ImageRef, Region } from './types';
 import { geometryIsUsable } from './geometry';
 import { DIGITS } from './pixels';
 import { isImage } from './image-paths';
+import { isPdf, pageIn, pageOfLink, pagePath, sayPath } from './page-paths';
 import { headOf, lineWith, propertyLine, swapLines } from './note-properties';
 
 /** The language of the crop block, and the property names of a region note. Changing one orphans every note. */
@@ -53,8 +54,8 @@ function textOf(value: unknown): { text: string; isBare: boolean } {
 /** A property's text, as a region is read from it. */
 export const propertyText = (value: unknown): string => textOf(value).text;
 
-/** A link to an image, however it is written. An address on the web is another person's. */
-export const linksImage = (text: string): boolean => isImage(/\[\[([^\]|#]+)/.exec(text)?.[1].trim() ?? '');
+/** A link to an image or to a page of a PDF, however it is written. An address on the web is another person's. */
+export const linksImage = (text: string): boolean => { const path = /\[\[([^\]|#]+)/.exec(text)?.[1].trim() ?? ''; return isImage(path) || (isPdf(path) && pageOfLink(text) !== undefined); };
 /** A shape as this plugin writes it, or what is left of one: with numbers, so that “shape: polygon” is not taken for ours. */
 export const isShapeLike = (text: string): boolean => /^\W*(?:rect|polygon)\b.*\d/i.test(text) || /^\W*[\d.]+(?:[\s,;]+[-+]?[\d.]+){3}\W*$/.test(text);
 /** The signs of a region note that its properties show. */
@@ -69,8 +70,13 @@ const isTemplate = (value: unknown) => /\{\{|<%/.test(propertyText(value)) || /^
 const LINK = /^(\s*\[\[)([^\]|#]+)((?:#[^\]|]*)?(?:\|[^\]]*)?\]\]\s*)$/;
 /** The path inside `[[path|alias]]`, or the text itself when it is not a link. Empty when there is none. */
 export const linkTarget = (text: string): string => (LINK.exec(text)?.[2] ?? text).trim();
-/** The same link to another file: what is shown for it stays. */
-export const linkTo = (text: string, path: string): string => { const parts = LINK.exec(text); return parts ? `${parts[1]}${path}${parts[3]}` : `[[${path}]]`; };
+/** The same link to another file: what is shown for it stays, and what stands behind “#”, unless `path` names a page of its own or the old page would be left on an image. */
+export function linkTo(text: string, path: string): string {
+  const parts = LINK.exec(text);
+  if (!parts) return `[[${path}]]`;
+  const isStale = !!pageIn(path) || (isPdf(parts[2].trim()) && isImage(path));
+  return `${parts[1]}${path}${isStale ? parts[3].replace(/^#[^\]|]*/, '') : parts[3]}`;
+}
 
 export const titleOf = (notePath: string): string => notePath.slice(notePath.lastIndexOf('/') + 1).replace(/\.md$/i, '');
 
@@ -89,15 +95,16 @@ export function readRegion(properties: Record<string, unknown>, resolve: (link: 
   const signs = Object.values(signsOf(properties)).filter(Boolean).length + (hasBlock ? 1 : 0);
   if (signs < (isKnown ? 1 : 2) && !(typeof given === 'string' && given && link && geometry)) return undefined;
   // Without quotation marks YAML splits a link at its commas, and forgets if a space came after them.
-  const [spaced, tight] = link ? [resolve(link), isBare ? resolve(link.replace(/, /g, ',')) : undefined] : [], path = spaced ?? tight;
+  const [spaced, tight] = link ? [resolve(link), isBare ? resolve(link.replace(/, /g, ',')) : undefined] : [], file = spaced ?? tight, page = pageOfLink(image), path = file && isPdf(file) && page ? pagePath(file, page) : file;
   if (typeof given !== 'string' || !given) return {
     id: idFromPath(notePath), notePath, fault: 'id', found: propertyText(given), ...(geometry ? { geometry } : {}), ...(path ? { imagePath: path } : {}),
     problem: propertyText(given) ? 'The region_id has no quotation marks, so Obsidian reads it as something other than text.' : `This note has ${geometry && link ? 'an image and a shape' : 'other parts of a region note'}, but no region_id.`,
   };
   const broken = (fault: BrokenRegion['fault'], problem: string, found: string, imagePath?: string): BrokenRegion => ({ id: given, notePath, fault, problem, found, ...(imagePath ? { imagePath } : {}), ...(geometry ? { geometry } : {}) });
   if (!link) return broken('link', 'This region note has no image property.', image);
-  if (!path) return broken('image', `The image “${link}” is not in this vault.`, image);
+  if (!path) return broken('image', `The image “${isPdf(link) && page ? sayPath(pagePath(link, page)) : link}” is not in this vault.`, image);
   if (isBare) return broken('link', 'The link in the image property has no quotation marks around it.', image, spaced && tight && spaced !== tight ? undefined : path);
+  if (isPdf(path)) return broken('link', `The image property leads to the PDF “${path}”, and names no page of it.`, image);
   if (/\.(md|canvas|base)$/i.test(path)) return broken('link', `The image property leads to “${path}”, which is not an image.`, image);
   if (!geometry) return broken('shape', shapeProblem, propertyText(properties[P.shape]), path);
   const source: ImageRef = { path };

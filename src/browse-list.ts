@@ -1,4 +1,5 @@
 import type { Fault, Geometry } from './types';
+import { movedPath, sayPath, sayTitle } from './page-paths';
 
 /** A region as it stands among the others: what a person can know of it before they see it. */
 export interface Entry {
@@ -21,7 +22,7 @@ export interface Wish { words: string; order: Order; limits: Limit[] }
 export interface Found { entry: Entry; says?: string }
 export interface Group { kind?: 'image' | 'note'; /** The path of the image or the note. */ of?: string; title: string; found: Found[] }
 
-export const nameOf = (path: string) => path.slice(path.lastIndexOf('/') + 1).replace(/\.[^.]+$/, '');
+export const nameOf = (path: string) => sayTitle(path);
 /** One form of each accent, in small letters. */
 const plain = (text: string) => text.normalize('NFC').toLowerCase();
 /** For a search: small letters without their accents, so that “istanbul” finds “İstanbul”. Signs that are vowels, as in Hindi, stay. */
@@ -29,18 +30,17 @@ const loose = (text: string) => text.normalize('NFD').toLowerCase().replace(/[\u
 /** The names of files, in the order of `paths`. Where two have the same name, the paths tell them apart. */
 export function namesOf(paths: string[]): string[] {
   const names = paths.map((path) => plain(nameOf(path)));
-  return paths.map((path, at) => (names.indexOf(names[at]) === names.lastIndexOf(names[at]) ? nameOf(path) : path.replace(/\.md$/, '')));
+  return paths.map((path, at) => (names.indexOf(names[at]) === names.lastIndexOf(names[at]) ? nameOf(path) : sayPath(path).replace(/\.md$/, '')));
 }
 /** The shortest end of each path that tells a file from the others with its name: “1201/page” and “1208/page”. For a place that has no room for a path. */
 export function shortNamesOf(paths: Iterable<string>): Map<string, string> {
   const alike = new Map<string, string[]>(), names = new Map<string, string>();
   for (const path of new Set(paths)) { const key = plain(nameOf(path)), held = alike.get(key); if (held) held.push(path); else alike.set(key, [path]); }
-  const endOf = (path: string, parts: number) => path.replace(/\.[^./]+$/, '').split('/').slice(-parts).join('/');
   for (const group of alike.values()) for (const path of group) {
-    let parts = 1; const most = path.split('/').length, isAlone = () => group.every((other) => other === path || plain(endOf(other, parts)) !== plain(endOf(path, parts)));
+    let parts = 1; const most = path.split('/').length, isAlone = () => group.every((other) => other === path || plain(sayTitle(other, parts)) !== plain(sayTitle(path, parts)));
     while (parts < most && !isAlone()) parts++;
     // Only the ending is another one, or nothing but the case.
-    names.set(path, isAlone() ? endOf(path, parts) : path);
+    names.set(path, isAlone() ? sayTitle(path, parts) : sayPath(path));
   }
   return names;
 }
@@ -54,14 +54,14 @@ export const wordFor = ({ kind, value }: Limit) => (kind === 'tag' ? value : nam
 export const isSameLimit = (a: Limit, b: Limit) => a.kind === b.kind && a.value === b.value;
 const allows = ({ kind, value }: Limit, { image, article, tags }: Entry) => (kind === 'image' ? image === value : kind === 'note' ? article === value : tags.some((tag) => isUnder(tag, value)));
 /** The limits after a file got another path. */
-export const followed = (limits: Limit[], oldPath: string, path: string): Limit[] => limits.map((limit) => (limit.kind !== 'tag' && limit.value === oldPath ? { ...limit, value: path } : limit));
+export const followed = (limits: Limit[], oldPath: string, path: string): Limit[] => limits.map((limit) => (limit.kind === 'tag' ? limit : { ...limit, value: movedPath(limit.value, oldPath, path) }));
 /** The limits with one more. A region has one image and one source note, so another one takes the place of the first. */
 export const withLimit = (limits: Limit[], limit: Limit): Limit[] => [...limits.filter((held) => (limit.kind === 'tag' ? !isSameLimit(held, limit) : held.kind !== limit.kind)), limit];
 
 /** How well a word fits: 0 in the name, 1 in the names of the image, the note and the tags, 2 in what is written. Undefined when it is nowhere. */
 function fit(word: string, entry: Entry, text: string): number | undefined {
   if (loose(entry.title).includes(word)) return 0;
-  if ([entry.image ?? '', entry.article ?? '', ...entry.tags].some((name) => loose(name).includes(word))) return 1;
+  if ([sayPath(entry.image ?? ''), entry.article ?? '', ...entry.tags].some((name) => loose(name).includes(word))) return 1;
   return text.includes(word) ? 2 : undefined;
 }
 /** Some words around the first place of `word` in a text. */

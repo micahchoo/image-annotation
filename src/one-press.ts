@@ -4,7 +4,7 @@ const LOST = 2500;
 const DOUBLE = 500, NEAR = 24;
 /** What acts on a click or on Enter. */
 const ACTS = 'button, a, input, .clickable-icon, .suggestion-item, .modal-bg, .mod-clickable';
-/** For a button that is made for many clicks, one after the other: each is a step. */
+/** For a button that is made for many clicks, one after the other: each is a step. When a step draws the button again, its value is the name that the old and the new one share. */
 export const STEPS_ATTRIBUTE = 'data-steps';
 
 export type Press = KeyboardEvent | MouseEvent;
@@ -50,7 +50,7 @@ function isSecond(event: MouseEvent): boolean {
   if (!event.detail) return false;
   const now = performance.now(), on = actorOf(event), before = lastClick && now - lastClick.at < DOUBLE ? lastClick : undefined;
   const isTap = (event as Partial<PointerEvent>).pointerType === 'touch' && !!before && Math.hypot(event.clientX - before.x, event.clientY - before.y) < NEAR;
-  const is = (event.detail > 1 || isTap) && !(on?.hasAttribute(STEPS_ATTRIBUTE) && before?.on === on);
+  const is = (event.detail > 1 || isTap) && !(on?.hasAttribute(STEPS_ATTRIBUTE) && (before?.on === on || (!!on.getAttribute(STEPS_ATTRIBUTE) && before?.on?.getAttribute(STEPS_ATTRIBUTE) === on.getAttribute(STEPS_ATTRIBUTE))));
   lastClick = { at: now, x: event.clientX, y: event.clientY, on }; second.set(event, is);
   return is;
 }

@@ -1,5 +1,6 @@
 .image-annotation-view { padding: var(--size-4-3); }
-.region-editor { color: var(--text-normal); display: flex; flex-direction: column; gap: 8px; height: 100%; }
+/* The width of the tab, and not that of the window, decides how the editor is laid out. */
+.region-editor { container: ia-editor / inline-size; color: var(--text-normal); display: flex; flex-direction: column; gap: 8px; height: 100%; }
 .region-editor:focus { outline: none; }
 
 /* Toolbar: tool group, then the image's own controls. */
@@ -10,6 +11,20 @@
 .region-editor__group { display: flex; align-items: center; gap: 2px; padding: 2px; border-radius: var(--radius-m); background: var(--background-secondary); }
 .region-editor__tool.is-active, .region-editor__tool.is-active:hover { background: var(--interactive-accent); color: var(--text-on-accent); }
 .region-editor__zoom-level { min-width: 4.5ch; text-align: center; font-size: var(--font-ui-smaller); color: var(--text-muted); font-variant-numeric: tabular-nums; }
+/* Which page of the PDF this is, and the ways to the others. */
+.region-editor .region-editor__page { width: 5.5ch; height: calc(var(--font-ui-small) * 1.8); padding: 0 4px; text-align: end; font-size: var(--font-ui-smaller); font-variant-numeric: tabular-nums; appearance: textfield; }
+.region-editor .region-editor__page::-webkit-inner-spin-button { display: none; }
+.region-editor__page-count { padding-inline: 2px; white-space: nowrap; font-size: var(--font-ui-smaller); color: var(--text-muted); font-variant-numeric: tabular-nums; }
+/* A page that is there at once says nothing: the words come after a moment. */
+.region-editor__pages { position: relative; }
+.region-editor__page-news { position: absolute; z-index: 5; inset: calc(100% + 4px) auto auto 50%; transform: translateX(-50%); width: max-content; max-width: 240px; padding: 4px 8px; border-radius: var(--radius-s); background: var(--background-primary); box-shadow: var(--shadow-s); font-size: var(--font-ui-smaller); color: var(--text-normal); text-align: center; pointer-events: none; }
+.region-editor__page-news:empty { visibility: hidden; }
+.region-editor__page-news.is-opening { animation: ia-late 0.01s 0.3s both; }
+@keyframes ia-late { from { opacity: 0; } to { opacity: 1; } }
+.is-mobile .region-editor .region-editor__page { width: 7ch; height: 40px; font-size: 16px; }
+.is-phone .region-editor__toolbar.has-pages .region-editor__pages { flex: 1 0 100%; }
+.is-phone .region-editor__toolbar.has-pages .region-editor__pages .clickable-icon { flex: 0 0 48px; }
+.ia-page label { display: block; } .ia-page input { width: 100%; margin-top: 8px; }
 .region-editor .clickable-icon:disabled, .region-editor .clickable-icon[aria-disabled="true"] { opacity: .4; cursor: default; }
 
 /* The image and what is drawn over it. */
@@ -118,7 +133,7 @@
 .region-editor__keys kbd { font-size: var(--font-ui-smaller); }
 
 
-@media (max-width: 650px) {
+@container ia-editor (max-width: 626px) {
  .region-editor__body { grid-template: minmax(0, 1fr) auto / minmax(0, 1fr); gap: 12px; }
  .region-editor__viewport { grid-row: 1; }
  .region-editor__sidebar { grid-column: 1; max-height: 220px; }
@@ -126,12 +141,20 @@
  .region-editor__more { opacity: 1; }
 }
 /* Without a place of its own the overview lies over the image, in the corner that is farthest from the part in view. A finger goes through it. */
-@media (max-width: 650px), (max-height: 500px) {
+@container ia-editor (max-width: 626px) {
  .region-editor__overview { grid-area: 1 / 1 / 2 / 2; position: absolute; inset: auto 8px 8px auto; width: min(30%, 110px, 90px * var(--ia-ratio, 1)); margin: 0; pointer-events: none; box-shadow: var(--shadow-s); }
  .region-editor__overview.is-left { inset-inline: 8px auto; }
  .region-editor__overview.is-top { inset-block: 8px auto; }
 }
+@media (max-height: 500px) {
+ .region-editor__overview { grid-area: 1 / 1 / 2 / 2; position: absolute; inset: auto 8px 8px auto; margin: 0; pointer-events: none; box-shadow: var(--shadow-s); }
+ .region-editor__overview.is-left { inset-inline: 8px auto; }
+ .region-editor__overview.is-top { inset-block: 8px auto; }
+}
 @media (max-height: 500px) { .region-editor__overview { width: min(30%, 90px, 44px * var(--ia-ratio, 1)); } }
+/* In a tab beside others the tools take two rows, and the image keeps the width. The pages of a PDF have a row of their own there. */
+@container ia-editor (max-width: 626px) { .region-editor__toolbar.has-pages { flex-wrap: wrap; row-gap: 4px; } .region-editor__toolbar.has-pages .region-editor__pages { order: 1; flex: 1 0 100%; justify-content: center; } }
+@container ia-editor (max-width: 420px) { .region-editor__toolbar { flex-wrap: wrap; } .region-editor__sidebar { max-height: 160px; } }
 /* While a phone names a shape, the keyboard takes half the screen. The image gets the rest. */
 .is-phone .region-editor.is-naming .region-editor__sidebar, .is-phone .region-editor.is-naming .region-editor__footer { display: none; }
 .is-phone .region-editor.is-naming .region-editor__body { grid-template: minmax(0, 1fr) / minmax(0, 1fr); }

@@ -4,6 +4,7 @@ import type { Lack } from './legend-words';
 import { inOrder, ORDERS, type NumberOrder } from './numbered-marks';
 import { drawnSize, fontOf, isTiny, legendText, MOST, pageOf, paint, START, type Entry, type Measure, type Page, type PageWish, type Pictures } from './numbered-page';
 import { onePress } from './one-press';
+import { isDrawn } from './page-paths';
 import type { Size } from './pixels';
 import type { PartCutter } from './region-cutter';
 import { counted } from './repairs';
@@ -63,8 +64,8 @@ export class NumberedModal extends Modal {
     if (this.isEnded) return;
     await this.options.open(cutter, path);
     const cut = async (x: number, y: number, width: number, height: number, level: number) => { const bitmap = await cutter.part({ x, y, width, height, level }); this.bitmaps.push(bitmap); if (this.isEnded) this.letGo(); return bitmap; };
-    // An SVG has no pixels of its own, so it can be drawn larger.
-    const top = /\.svg$/i.test(path) ? 16 : 1, whole = await cut(0, 0, size.width, size.height, Math.min(top, drawnSize(size).width / size.width)), close = new Map<string, ImageBitmap>();
+    // What has no pixels of its own can be drawn larger.
+    const top = isDrawn(path) ? 16 : 1, whole = await cut(0, 0, size.width, size.height, Math.min(top, drawnSize(size).width / size.width)), close = new Map<string, ImageBitmap>();
     const tiny = entries.filter(({ geometry }) => isTiny(geometry, size)), side = Math.min(SIDE, Math.sqrt(CLOSE / Math.max(1, tiny.length)));
     for (const { key, geometry } of tiny) { if (this.isEnded) return; const { x, y, width, height } = cropBox(geometry, size.width, size.height); close.set(key, await cut(x, y, Math.max(1, width), Math.max(1, height), Math.min(top, side / Math.max(width, height, 1)))); }
     if (this.isEnded) return;

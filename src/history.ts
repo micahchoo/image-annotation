@@ -1,5 +1,6 @@
 import type { EditorHistory, Geometry, HistoryStep, ImageRef, KeptNote, NoteChange, Region } from './types';
 import { Refused, type RegionStore } from './store';
+import { sayPath } from './page-paths';
 import { isTranslation } from './geometry';
 import type { RegionRef } from './same-region';
 
@@ -143,7 +144,7 @@ export class RegionHistory implements EditorHistory {
       if ((step.kind === 'made') !== back) {
         const { note, region, followed } = await this.store.restore(step.note);
         const links = followed ? ` ${followed === 1 ? '1 link' : `${followed} links`} in it now ${followed === 1 ? 'leads' : 'lead'} to where a file was moved.` : '';
-        const says = region ? `Its note is back.${links}` : `Its note is back, but its image “${step.note.region.source.path}” is not in the vault, so the region cannot be shown.${links}`;
+        const says = region ? `Its note is back.${links}` : `Its note is back, but its image “${sayPath(step.note.region.source.path)}” is not in the vault, so the region cannot be shown.${links}`;
         return { step: { ...step, note }, region, says };
       }
       const { region } = step.note, links = this.linksTo(this.store.standing(region).notePath);

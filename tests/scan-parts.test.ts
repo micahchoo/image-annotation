@@ -50,8 +50,8 @@ describe('the copies', () => {
     for (let i = 0; i < 20; i++) { now = { part: view(0.02 * i, 0.1), scale: 1 }; parts.follow(); await wait(100); }
     expect(asked).toHaveLength(2); asked[1].done(); await wait(100); expect(asked).toHaveLength(3); expect(holds(asked[2].cut, now!.part)).toBe(true);
   });
-  it('gives the image back to the browser when the file cannot be opened', async () => { const { ready } = make(Promise.reject(new Error('gone'))); await wait(0); expect(ready).toHaveBeenCalledWith(undefined); expect(stage.children).toHaveLength(1); expect(image.className).not.toContain('is-behind'); });
-  it('gives the image back when there is no drawing area', async () => { isBroken = true; const { ready } = make(); await wait(0); asked[0].done(); await wait(0); expect(ready).toHaveBeenCalledWith(undefined); expect(stage.children).toHaveLength(1); });
+  it('gives the image back to the browser when the file cannot be opened', async () => { const { ready } = make(Promise.reject(new Error('gone'))); await wait(0); expect(ready).toHaveBeenCalledWith(undefined, expect.any(Error)); expect(stage.children).toHaveLength(1); expect(image.className).not.toContain('is-behind'); });
+  it('gives the image back when there is no drawing area', async () => { isBroken = true; const { ready } = make(); await wait(0); asked[0].done(); await wait(0); expect(ready).toHaveBeenCalledWith(undefined, expect.any(Error)); expect(stage.children).toHaveLength(1); });
   it('keeps the coarse copy when a part fails, says so once, and tries again after a rest', async () => {
     const { failed, ready } = make(); await wait(0); asked[0].done(); await wait(100); asked[1].failed(); await wait(1000); expect(asked).toHaveLength(2); expect(failed).toHaveBeenCalledTimes(1);
     await wait(2500); expect(asked).toHaveLength(3); asked[2].failed(); await wait(4000); expect(failed).toHaveBeenCalledTimes(1); expect(ready).toHaveBeenCalledTimes(1); expect(stage.querySelector('.is-whole')).toBeTruthy();

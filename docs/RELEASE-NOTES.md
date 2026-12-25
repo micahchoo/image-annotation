@@ -1,3 +1,27 @@
+# 0.12.0
+
+Mark a figure, a stamp or a handwritten line on a page of a PDF. Tested on the desktop and in phone emulation, on Obsidian 1.16.2. Not tested on a phone or with a real screen reader.
+
+- **Mark a region on this page** is a new button above a PDF in Obsidian. The page opens in the editor, and you mark, name and write as on an image. Before, you could link to a page or to selected text, and to nothing in a scan without text.
+- The command **Mark a page of a PDF** does the same. PDFs are also in the list of **Annotate an image**, and in the menu of a PDF in the file list.
+- In the editor you go from page to page with the arrows, with Page Up and Page Down, or by the number of the page. If a page is slow and you begin to draw, the page that you work on stays.
+- The region belongs to the page. The link in its note opens the PDF there. The plugin makes no image of the page, and never writes in the PDF.
+- The regions show in notes, among all crops, in comparisons and in numbered pictures. A page stays sharp when you zoom.
+- If the PDF is renamed or moved, the regions follow. If a new version of it looks different on a page with regions, the plugin asks you. If it is lost, one repair leads all its regions to another PDF.
+- The list of regions is now below the image when the tab of the editor is narrow. Before, it left almost no room for the image in a tab beside others.
+- If the disk is full while a numbered picture is saved, no part of the file stays.
+- **Keep in a note** keeps regions with properties that cannot be read. It says how many regions have no note any more. Before, it left them out and did not say it.
+- In a numbered picture, Arabic and Hebrew words are now near their number.
+
+Limits:
+
+- Obsidian's own view of a PDF does not show the regions.
+- If a new version of a PDF has a page more before yours, the region stays on the old number. Change the page in its `image` property.
+- PDFs with a password cannot be opened. On a phone, a PDF of more than 100 MB is not opened.
+- Versions of this plugin before 0.12.0 cannot show a region on a page. They do not change its note.
+
+Region notes keep their format. The `image` property of a region on a page has the page in its link: `[[paper.pdf#page=3]]`.
+
 # 0.11.0
 
 Give an annotated image to a person who does not have your vault. Tested on the desktop and in phone emulation, on Obsidian 1.16.2. Not tested on a phone or with a real screen reader.

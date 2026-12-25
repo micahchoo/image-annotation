@@ -10,6 +10,7 @@ import { isHeld, keyOf, once, onePress, spend, STEPS_ATTRIBUTE } from './one-pre
 import { Sight, type Jump } from './sight';
 import { HEAVY, openerOf, ScanParts } from './scan-parts';
 import { Overview } from './overview';
+import { sayName } from './page-paths';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 /** Screen pixels. A click this close to the first or last polygon point finishes the polygon. */
@@ -90,6 +91,23 @@ function drawShape(shape: SVGElement, geometry: Geometry) {
 const isTextField = (target: EventTarget | null) => { const node = target as Partial<HTMLElement> | null; return !!node?.matches?.('input, textarea, select') || !!node?.isContentEditable; };
 const failure = (what: string, error: unknown) => (error instanceof Error ? `Could not ${what}: ${error.message}` : `Could not ${what}.`);
 
+/** Goes from page to page of a PDF, and to the PDF itself. */
+function pageBar({ page, count, go, step: move, openFile }: NonNullable<RegionEditorOptions['pages']>): { bar: HTMLElement; news: RegionEditorHandle['setPages'] } {
+  const bar = element('div', 'region-editor__group region-editor__pages'); bar.setAttribute('role', 'group'); bar.setAttribute('aria-label', 'Pages');
+  const step = (icon: string, label: string, by: number) => { const button = iconButton(icon, label, 'region-editor__page-step'); button.setAttribute(STEPS_ATTRIBUTE, label); button.addEventListener('click', () => move(by)); return button; };
+  const field = element('input', 'region-editor__page'); field.type = 'number'; field.min = '1'; field.value = String(page); field.inputMode = 'numeric';
+  const take = () => { const to = Math.round(Number(field.value)); if (to === page || !(to >= 1 && to <= count)) field.value = String(page); else go(to); };
+  // Typed digits take the place of the number. The browser puts the cursor of a click into the field after the click.
+  field.addEventListener('focus', () => field.select()); field.addEventListener('click', () => window.setTimeout(() => field.select())); field.addEventListener('change', take);
+  const all = element('span', 'region-editor__page-count'), before = step('chevron-left', 'Previous page', -1), after = step('chevron-right', 'Next page', 1);
+  /** Lies over the image, so that no button moves from under a second quick press. */
+  const says = element('div', 'region-editor__page-news'); says.setAttribute('role', 'status');
+  const setCount = (now: number) => { count = now; field.max = String(count); field.setAttribute('aria-label', `Page, 1 to ${count}`); all.textContent = `of ${count}`; before.disabled = page <= 1; after.disabled = page >= count; };
+  const file = iconButton('file-text', 'Open the PDF at this page', 'region-editor__page-file'); file.addEventListener('click', openFile);
+  setCount(count); bar.append(before, field, all, after, file, says);
+  return { bar, news: (news) => { if ('count' in news) { setCount(news.count); return; } says.textContent = news.says ?? ''; says.classList.toggle('is-opening', news.isOpening); if (!news.isOpening) field.value = String(page); } };
+}
+
 export function mountRegionEditor(container: HTMLElement, options: RegionEditorOptions): RegionEditorHandle {
   const root = element('section', 'region-editor');
   root.setAttribute('aria-label', 'Region editor'); root.tabIndex = -1; onePress(root);
@@ -119,7 +137,8 @@ export function mountRegionEditor(container: HTMLElement, options: RegionEditorO
   for (const button of [zoomOutButton, zoomInButton]) button.setAttribute(STEPS_ATTRIBUTE, '');
   const fitButton = iconButton('maximize', 'Whole image, and back (0)', 'region-editor__zoom'); fitButton.dataset.action = 'fit';
   zoomGroup.append(zoomOutButton, zoomLevel, zoomInButton, fitButton);
-  toolbar.append(tools, historyGroup, place, sourceButton, zoomGroup);
+  const pageGroup = options.pages && pageBar(options.pages); toolbar.classList.toggle('has-pages', !!pageGroup);
+  toolbar.append(tools, historyGroup, place, ...(pageGroup ? [pageGroup.bar] : []), sourceButton, zoomGroup);
 
   // The image, the shapes over it, and the handles over those.
   const body = element('div', 'region-editor__body');
@@ -127,7 +146,7 @@ export function mountRegionEditor(container: HTMLElement, options: RegionEditorO
   // The keys for the image work here, so a screen reader must hand them over and must have a name to say.
   viewport.tabIndex = 0; viewport.setAttribute('role', 'application');
   viewport.setAttribute('aria-description', 'Draw and change regions with the arrow keys. Press the question mark for all keys.');
-  const nameImage = () => { const { path, width, height } = options.source; viewport.setAttribute('aria-label', `Image ${path.split('/').pop()}, ${width} by ${height} pixels`); };
+  const nameImage = () => { const { path, width, height } = options.source; viewport.setAttribute('aria-label', `Image ${sayName(path)}, ${width} by ${height} pixels`); };
   nameImage();
   const stage = element('div', 'region-editor__stage');
   // Obsidian opens a sidebar on a sideways swipe unless an element under the finger has this.
@@ -153,7 +172,7 @@ export function mountRegionEditor(container: HTMLElement, options: RegionEditorO
   heading.append(headingText, count);
   const numbered = iconButton('list-ordered', 'Make a numbered picture', 'region-editor__numbered'); numbered.hidden = !options.onNumbered; numbered.addEventListener('click', () => options.onNumbered?.()); heading.append(numbered);
   const empty = element('p', 'region-editor__empty');
-  empty.textContent = 'No regions yet. Draw one on the image.';
+  empty.textContent = options.pages ? 'No regions on this page yet. Draw one.' : 'No regions yet. Draw one on the image.';
   const list = element('div', 'region-editor__list');
   list.setAttribute('role', 'list'); list.setAttribute('aria-label', 'Regions');
   const notice = element('div', 'region-editor__notice');
@@ -1307,7 +1326,7 @@ export function mountRegionEditor(container: HTMLElement, options: RegionEditorO
     inViewNow = undefined; const { scale, zoom, largest } = sight, percent = (scale || zoom) * 100;
     zoomLevel.textContent = `${percent < 9.95 ? Number(percent.toFixed(1)) : Math.round(percent)}%`;
     zoomOutButton.disabled = zoom <= 1; zoomInButton.disabled = zoom >= largest * (1 - 1e-9);
-    root.classList.toggle('is-zoomed', zoom > 1); stage.classList.toggle('is-squares', zoom > 1 && scale >= SQUARES);
+    root.classList.toggle('is-zoomed', zoom > 1); stage.classList.toggle('is-squares', !options.drawn && zoom > 1 && scale >= SQUARES);
     showOverview(); scan?.follow(); showPlace();
   };
   const showOverview = () => {
@@ -1326,15 +1345,15 @@ export function mountRegionEditor(container: HTMLElement, options: RegionEditorO
    */
   const showImage = () => {
     scan?.end(); scan = undefined; most = Infinity; overview.reset();
-    const { width, height, path } = options.source, pixels = width * height;
-    if (/\.svg$/i.test(path)) return;
-    if (Platform.isMobile) { if (pixels > PHONE_PIXELS) most = 0.5 ** Math.ceil(Math.log2(pixels / PHONE_PIXELS) / 2); return; }
-    if (pixels <= HEAVY || /\.gif$/i.test(path) || !options.imageUrl) return;
+    const { width, height, path } = options.source, pixels = width * height, { drawn } = options;
+    if (!drawn && /\.svg$/i.test(path)) return;
+    if (!drawn && Platform.isMobile) { if (pixels > PHONE_PIXELS) most = 0.5 ** Math.ceil(Math.log2(pixels / PHONE_PIXELS) / 2); return; }
+    if (!drawn && (pixels <= HEAVY || /\.gif$/i.test(path) || !options.imageUrl)) return;
     const mine: ScanParts = scan = new ScanParts({
-      stage, image, size: { width, height }, opener: openerOf(image.src), view: () => { const { part } = sight; return part && { part, scale: sight.scale }; },
-      ready: (coarse) => {
+      stage, image, size: { width, height }, opener: drawn ? drawn.opener() : openerOf(image.src), ...(drawn ? { amount: drawn.amount } : {}), view: () => { const { part } = sight; return part && { part, scale: sight.scale }; },
+      ready: (coarse, problem) => {
         if (scan !== mine) return;
-        overview.reset(coarse); if (!coarse) { scan = undefined; most = 0; sight.refit(); } showZoom();
+        overview.reset(coarse); if (!coarse) { scan = undefined; most = 0; sight.refit(); if (drawn) tell(failure('draw the page', problem)); } showZoom();
       },
       failed: () => tell('The sharp copy of this part could not be made, perhaps because the memory is full. You see a coarser one.'),
     });
@@ -1687,6 +1706,8 @@ export function mountRegionEditor(container: HTMLElement, options: RegionEditorO
         return false;
       }
       case 'home': case 'end': return list.contains(event.target as Node | null) && goInList(letter === 'home' ? -regions.length : regions.length);
+      // While a part is in view, these keys scroll it as in any other place.
+      case 'pageup': case 'pagedown': { const { pages } = options, by = letter === 'pageup' ? -1 : 1; if (!pages || sight.zoom > 1) return false; pages.step(by); return true; }
       case 'delete': case 'backspace': if (selected && mode === 'select') void remove(selected); return true;
       case '+': case '=': zoomBy(1); return true;
       case '-': zoomBy(-1); return true;
@@ -1741,6 +1762,7 @@ export function mountRegionEditor(container: HTMLElement, options: RegionEditorO
       if (drag || nudge || isUnfinished()) tell('The image file was written again. Look at your shape before you save it.');
       else setStatus('The image file was written again.');
     },
+    setPages(news) { if (!destroyed) pageGroup?.news(news); },
     setRegions(next: Region[]) { if (destroyed) return; showNotice(); if (drag || saving || endRename || nudge) { pending = next; renaming?.look(); } else applyRegions(next); },
     refresh() { if (!destroyed) showSelected(); },
     select(id: string) { const region = regionById(id); if (!region) return; movement = {}; select(region, 'scroll'); focusField(); },

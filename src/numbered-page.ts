@@ -92,10 +92,14 @@ function layOut(wish: PageWish, words: number, isBeside: boolean, measure: Measu
     // No more than four times as large as it is: larger shows only squares.
     const own = part && { width: part.width * image.width, height: part.height * image.height }, zoom = own && Math.min(room / own.width, ((isMany ? 4 : 8) * em) / own.height, 4 * Math.max(1, drawn.width / image.width)), shown = own && zoom && { width: own.width * zoom, height: own.height * zoom };
     const put = (x: number, top: number) => {
+      const first = page.lines.length;
       page.badges.push({ x: x + em, y: top + 0.78 * em, text: String(i + 1), colour: colourOf(i) });
       let at = write(entry.title, x + left, top, room, 1.06 * em, true, INK);
       if (part && shown) { page.close.push({ key: entry.key, x: x + left, y: at + 0.25 * em, ...shown, part, colour: colourOf(i) }); at += shown.height + 0.6 * em; }
       if (text) at = write(text, x + left, at + 0.1 * em, room, em, false, INK);
+      // Words that go from right to left share one edge. It is as near to their number as the longest line lets it be: at the far end of a wide column nobody sees which number they belong to.
+      const rights = page.lines.slice(first).filter(({ isRight }) => isRight), edge = Math.min(room, Math.max(0, ...rights.map((line) => measure(line.text, line.size, line.isBold))));
+      for (const line of rights) line.x = x + left + edge;
       return at - top;
     };
     // Laid out once to know its height, and taken out again.

@@ -1,5 +1,5 @@
 import type { Geometry } from './types';
-import type { Cutter } from './region-cutter';
+import type { Cutter, Drawer } from './region-cutter';
 import { formatShape } from './region-note';
 
 /** Pixels of an image that takes long to open. Then its other regions are cut too, so that it is not opened again for them. */
@@ -19,8 +19,9 @@ export interface ImageFiles {
   stamp(path: string): string | undefined;
   /** The size of the file. */
   bytes(path: string): number;
-  read(path: string): Promise<Blob>;
-  /** The size of an image in pixels, without opening it. */
+  /** Its file, or for a page of a PDF what draws it. */
+  read(path: string): Promise<Blob | Drawer>;
+  /** The pixels that an image has in the memory when it is open. Reads only its size. */
   points(path: string): Promise<number>;
   /** The most pixels that this device opens here. `Infinity` when there is no such limit. */
   most: number;

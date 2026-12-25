@@ -6,6 +6,7 @@ import { snapshotSourceName } from './image-paths';
 import { CROP_LANGUAGE, P, formatShape, idFromPath, isShapeLike, isWhole, linkTarget, linksImage, newRegionNote, parseShape, propertyText, readRegion, setShape, shapeOf, signsOf, swapShape, titleOf } from './region-note';
 import { headOf, lineWith, propertyLine, swapLines, yamlOf } from './note-properties';
 import { freeNoteName } from './note-names';
+import { fileIn, inFile, isPdf, movedPath, pageIn, pageOfLink, pagePath, sayPath } from './page-paths';
 import { isSameNote, linkTargets, rewriteLinks } from './note-links';
 import { changeNote, outsideSeen, saveOpen } from './open-notes';
 import { copyId, haveOneOrigin, isNamedAsCopy, whichNote, type RegionRef } from './same-region';
@@ -54,7 +55,7 @@ export class RegionStore {
   private snapshot?: PathSnapshot;
   /** What each region note held when it could last be read, by path. Kept over a restart in the index. */
   private known = new Map<string, LastKnown>();
-  /** The size in bytes of each image the regions use: an image renamed outside Obsidian still has it. */
+  /** The size in bytes of each file that the regions use: one renamed outside Obsidian still has it. For a page that is its PDF. */
   private sizes = new Map<string, number>();
   /** The images of regions that were in the vault since Obsidian started. Any other missing one can be on its way. */
   private here = new Set<string>();
@@ -93,14 +94,16 @@ export class RegionStore {
   allRegions(): Region[] { return [...this.inOrder ??= [...this.regions.values()].sort((a, b) => (a.id < b.id ? -1 : 1))]; }
   /** Every region that cannot be shown now, with the reason. One whose image went away while Obsidian runs is still a region, but it is here too. */
   brokenRegions(): BrokenRegion[] {
-    const away = this.allRegions().filter(({ source }) => !this.app.vault.getAbstractFileByPath(source.path)).map((region) => this.awayRegion(region)).filter((region) => region !== undefined);
+    const away = this.allRegions().filter(({ source }) => !this.fileAt(source.path)).map((region) => this.awayRegion(region)).filter((region) => region !== undefined);
     return [...this.broken.values(), ...away, ...this.hidden.values()];
   }
   lastKnown(notePath: string): LastKnown | undefined { return this.known.get(notePath); }
   /** The size an image has, or had when it was last there. */
-  sizeOf(imagePath: string): number | undefined { const file = this.app.vault.getAbstractFileByPath(imagePath); return isFile(file) ? file.stat.size : this.sizes.get(imagePath); }
-  /** Whether a region, shown or broken, needs this image. */
-  usesImage(path: string): boolean { return this.imagePaths().paths.includes(path); }
+  sizeOf(imagePath: string): number | undefined { const file = this.fileAt(imagePath); return file ? file.stat.size : this.sizes.get(fileIn(imagePath)); }
+  /** The pictures in a file that regions, shown or broken, are on: the image itself, or pages of a PDF. */
+  picturesIn(file: string): string[] { return this.imagePaths().paths.filter((path) => fileIn(path) === file); }
+  /** Whether a region, shown or broken, needs this file. */
+  usesImage(file: string): boolean { return this.picturesIn(file).length > 0; }
   getRegion(id: string): Region | undefined { return this.regions.get(id); }
   /** The region that a person has in hand, as it is now, wherever Obsidian moved its note. Undefined when that is not certain. */
   current(ref: RegionRef): Region | undefined { const found = this.meant(ref); return found && found !== 'unsure' && !('problem' in found) ? found : undefined; }
@@ -117,7 +120,7 @@ export class RegionStore {
     const before = this.regionAt(file.path);
     let region = this.read(file);
     // An image that is away for a moment, by sync or by hand, does not end its regions.
-    if (region && 'problem' in region && before && 'source' in before && before.id === region.id && !this.app.vault.getAbstractFileByPath(before.source.path)) region = this.read(file, before.source.path);
+    if (region && 'problem' in region && before && 'source' in before && before.id === region.id && !this.fileAt(before.source.path)) region = this.read(file, before.source.path);
     if (!region && this.mayBeUnread(file)) region = await this.inspect(file);
     // Of two notes that are not whole and have one id, the second is kept by its path.
     if (same(before, before && region && before.id === idFromPath(file.path) ? { ...region, id: before.id } : region)) return this.learn(file, region);
@@ -136,22 +139,22 @@ export class RegionStore {
   async imageChanged(path: string): Promise<boolean> {
     let isNew = false;
     for (const notePath of [...this.idByPath.keys()]) {
-      const region = this.regionAt(notePath), file = region && 'problem' in region && region.takenBy && [region.takenBy, region.imagePath].includes(path) ? this.app.vault.getAbstractFileByPath(notePath) : null;
+      const region = this.regionAt(notePath), file = region && 'problem' in region && region.takenBy && [region.takenBy, region.imagePath].some((used) => used !== undefined && fileIn(used) === path) ? this.app.vault.getAbstractFileByPath(notePath) : null;
       if (isFile(file) && await this.noteChanged(file)) isNew = true;
     }
     return isNew;
   }
   /** Whether an image was in the vault since Obsidian started. */
-  wasHere(imagePath: string): boolean { return this.here.has(imagePath); }
+  wasHere(imagePath: string): boolean { return this.here.has(fileIn(imagePath)); }
 
   /** Follows an image or a source note to its new path. Obsidian changes the link in the region note, if it must, later. */
   fileRenamed(oldPath: string, path: string): boolean {
-    for (const last of this.known.values()) if (last.image === oldPath) last.image = path;
+    for (const last of this.known.values()) last.image = movedPath(last.image, oldPath, path);
     if (this.here.has(oldPath)) this.here.add(path);
     const size = this.sizes.get(oldPath);
     if (size !== undefined) { this.sizes.delete(oldPath); this.sizes.set(path, size); }
-    const uses = this.allRegions().filter(({ source }) => source.path === oldPath || source.articlePath === oldPath);
-    const now = (old: string) => (old === oldPath ? path : old);
+    const uses = this.allRegions().filter(({ source }) => fileIn(source.path) === oldPath || source.articlePath === oldPath);
+    const now = (old: string) => movedPath(old, oldPath, path);
     for (const region of uses) this.remember({ ...region, source: { ...region.source, path: now(region.source.path), ...(region.source.articlePath ? { articlePath: now(region.source.articlePath) } : {}) } });
     return uses.length > 0;
   }
@@ -266,8 +269,8 @@ export class RegionStore {
     const bytes = count ? new TextEncoder().encode(text).buffer : kept.bytes;
     await this.app.vault.createBinary(path, bytes, count ? { ctime: dates.ctime, mtime: Date.now() } : dates);
     const now = (file?: TFile) => file && (this.alive(file) ?? this.app.metadataCache.getFirstLinkpathDest(file.name, path))?.path;
-    const image = now(kept.image), article = now(kept.article);
-    if (!image) { await this.take({ id: region.id, notePath: path, fault: 'image', problem: `The image “${region.source.path}” is not in this vault.`, imagePath: region.source.path, geometry: region.geometry }); return { note: { ...kept, bytes }, followed: count }; }
+    const file = now(kept.image), image = file && inFile(region.source.path, file), article = now(kept.article);
+    if (!image) { await this.take({ id: region.id, notePath: path, fault: 'image', problem: `The image “${sayPath(region.source.path)}” is not in this vault.`, imagePath: region.source.path, geometry: region.geometry }); return { note: { ...kept, bytes }, followed: count }; }
     const source: ImageRef = { ...region.source, path: image };
     if (article) source.articlePath = article; else delete source.articlePath;
     const restored = { ...region, source };
@@ -358,7 +361,7 @@ export class RegionStore {
   /** What only this plugin reads from the index: the size of each image, the link of each region, and what the notes that cannot be shown were. No property of the owner. */
   private rememberable(): object | undefined {
     const images: Record<string, number> = {};
-    for (const path of this.imagePaths().paths) { const size = this.sizeOf(path); if (size !== undefined) images[path] = size; }
+    for (const path of new Set(this.imagePaths().paths.map(fileIn))) { const size = this.sizeOf(path); if (size !== undefined) images[path] = size; }
     const links: Record<string, string> = {}, regions: object[] = [];
     for (const [notePath, id] of this.idByPath) {
       const last = this.known.get(notePath);
@@ -392,13 +395,13 @@ export class RegionStore {
    * embed it, only the owner knows which one it came from: `choose` lists them.
    */
   sourceNoteOf(imagePath: string): { known?: string; choose?: string[] } {
-    const known = this.regionsForImage(imagePath).find((region) => region.source.articlePath)?.source.articlePath;
+    const file = fileIn(imagePath), known = [...this.regionsForImage(imagePath), ...this.allRegions().filter(({ source }) => fileIn(source.path) === file)].find((region) => region.source.articlePath)?.source.articlePath;
     if (known) return { known };
     const named = snapshotSourceName(imagePath);
     const fromName = named === undefined ? undefined : this.app.metadataCache.getFirstLinkpathDest(named, imagePath)?.path;
     if (fromName) return { known: fromName };
     const embedding = Object.entries(this.app.metadataCache.resolvedLinks)
-      .filter(([from, links]) => links[imagePath] && this.embeds(from, imagePath))
+      .filter(([from, links]) => links[file] && this.embeds(from, imagePath))
       .map(([from]) => from);
     if (embedding.length === 1) return { known: embedding[0] };
     return embedding.length ? { choose: embedding.sort() } : {};
@@ -406,7 +409,7 @@ export class RegionStore {
 
   private filesOf({ source }: Region): { image?: TFile; article?: TFile } {
     const file = (path?: string) => { const found = path ? this.app.vault.getAbstractFileByPath(path) : null; return isFile(found) ? found : undefined; };
-    return { image: file(source.path), article: file(source.articlePath) };
+    return { image: file(fileIn(source.path)), article: file(source.articlePath) };
   }
   /** The file a kept link led to, wherever it is now. Undefined when it is gone: another file at its path is not it. */
   private alive(file: TFile | undefined): TFile | undefined { return file && this.app.vault.getAbstractFileByPath(file.path) === file ? file : undefined; }
@@ -435,19 +438,19 @@ export class RegionStore {
   private embeds(notePath: string, imagePath: string): boolean {
     const file = this.app.vault.getAbstractFileByPath(notePath);
     if (!isFile(file)) return false;
-    return (this.app.metadataCache.getFileCache(file)?.embeds ?? []).some((embed) => this.app.metadataCache.getFirstLinkpathDest(embed.link.split('#')[0], notePath)?.path === imagePath);
+    return (this.app.metadataCache.getFileCache(file)?.embeds ?? []).some(({ link }) => this.app.metadataCache.getFirstLinkpathDest(link.split('#')[0], notePath)?.path === fileIn(imagePath) && (pageOfLink(link) ?? pageIn(imagePath)?.page) === pageIn(imagePath)?.page);
   }
 
   /** `away` is the path of an image that is missing for now: a link that names it still means it. */
   private read(file: TFile, away?: string): Region | BrokenRegion | undefined {
     const properties = this.app.metadataCache.getFileCache(file)?.frontmatter;
     if (!properties) return undefined;
-    const isAway = (link: string) => away?.split('/').pop() === link.split('/').pop();
-    const region = readRegion(properties, (link) => this.app.metadataCache.getFirstLinkpathDest(link, file.path)?.path ?? (isAway(link) ? away : undefined), file.path, { isKnown: this.known.has(file.path) });
+    const awayFile = away && fileIn(away), isAway = (link: string) => awayFile?.split('/').pop() === link.split('/').pop();
+    const region = readRegion(properties, (link) => this.app.metadataCache.getFirstLinkpathDest(link, file.path)?.path ?? (isAway(link) ? awayFile : undefined), file.path, { isKnown: this.known.has(file.path) });
     if (!region) return undefined;
     if (!('problem' in region)) return this.onAnother(region, propertyText(properties[P.image])) ?? region;
     if (region.fault !== 'image') return region;
-    const imagePath = this.whereWas(linkTarget(region.found ?? ''), file.path);
+    const was = this.whereWas(linkTarget(region.found ?? ''), file.path), page = pageOfLink(region.found ?? ''), imagePath = was && isPdf(was) && page ? pagePath(was, page) : was;
     return imagePath ? { ...region, imagePath } : region;
   }
 
@@ -458,10 +461,10 @@ export class RegionStore {
    */
   private onAnother({ id, notePath, source, geometry }: Region, link: string): BrokenRegion | undefined {
     const last = this.known.get(notePath), { path } = source;
-    if (!last || last.image === path || last.link !== linkTarget(link)) return undefined;
-    const isThere = !!this.app.vault.getAbstractFileByPath(last.image), had = this.sizeOf(last.image), has = this.sizeOf(path);
+    if (!last || fileIn(last.image) === fileIn(path) || last.link !== linkTarget(link)) return undefined;
+    const isThere = !!this.fileAt(last.image), had = this.sizeOf(last.image), has = this.sizeOf(path);
     if (had === undefined || has === undefined || had === has) return undefined;
-    return { id, notePath, fault: 'image', problem: `${isThere ? `The image of this region is “${last.image}”.` : `The image “${last.image}” is not in this vault.`} The link now finds another image with its name, “${path}”.`, found: link, imagePath: last.image, takenBy: path, geometry };
+    return { id, notePath, fault: 'image', problem: `${isThere ? `The image of this region is “${sayPath(last.image)}”.` : `The image “${sayPath(last.image)}” is not in this vault.`} The link now finds another image with its name, “${sayPath(path)}”.`, found: link, imagePath: last.image, takenBy: path, geometry };
   }
 
   /** A region that is still remembered though its image is not there. Undefined when its link has found another image. */
@@ -536,9 +539,9 @@ export class RegionStore {
   /** The text of a note, with what is typed in an open editor and not saved yet. */
   async textNow(file: TFile): Promise<string> { await saveOpen(this.app, file); return this.app.vault.read(file); }
 
-  /** The path of a missing image when it was last seen, from the link a note still has to it. */
+  /** The path of a missing file when it was last seen, from the link a note still has to it. */
   private whereWas(link: string, notePath: string): string | undefined {
-    const isIt = (path: string) => path === link || path.endsWith(`/${link}`), last = this.known.get(notePath)?.image;
+    const isIt = (path: string) => path === link || path.endsWith(`/${link}`), known = this.known.get(notePath)?.image, last = known && fileIn(known);
     if (last && isIt(last)) return last;
     const seen = [...this.sizes.keys()].filter((path) => isIt(path) && !this.app.vault.getAbstractFileByPath(path));
     return seen.length === 1 ? seen[0] : undefined;
@@ -586,10 +589,10 @@ export class RegionStore {
     else {
       this.regions.set(region.id, region); this.known.set(region.notePath, { ...this.known.get(region.notePath), id: region.id, image: region.source.path, geometry: region.geometry });
       const size = this.sizeOf(region.source.path);
-      if (size !== undefined) this.sizes.set(region.source.path, size);
+      if (size !== undefined) this.sizes.set(fileIn(region.source.path), size);
     }
     const image = 'problem' in region ? region.imagePath : region.source.path;
-    if (image && this.app.vault.getAbstractFileByPath(image)) this.here.add(image);
+    if (image && this.fileAt(image)) this.here.add(fileIn(image));
     this.idByPath.set(region.notePath, region.id);
     this.snapshot = this.inOrder = undefined;
   }
@@ -636,9 +639,11 @@ export class RegionStore {
 
   /** A wikilink, because Obsidian tracks and renames only wikilinks in properties. */
   private link(path: string, from: string): string { return `[[${this.linkText(path, from)}]]`; }
-  /** The shortest path that leads to a file from a note. */
+  /** The shortest path that leads to a file from a note, and the page when it is one. */
   linkText(path: string, from: string): string {
-    const file = this.app.vault.getAbstractFileByPath(path);
-    return isFile(file) ? this.app.metadataCache.fileToLinktext(file, from, true) : path;
+    const file = this.fileAt(path);
+    return file ? inFile(path, this.app.metadataCache.fileToLinktext(file, from, true)) : path;
   }
+  /** The file of a picture: the image, or the PDF of a page. */
+  private fileAt(path: string): TFile | undefined { const file = this.app.vault.getAbstractFileByPath(fileIn(path)); return isFile(file) ? file : undefined; }
 }

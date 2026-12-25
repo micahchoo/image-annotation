@@ -1,19 +1,27 @@
 import { App, TFile, normalizePath, requestUrl } from 'obsidian';
-import type { MediaSource } from './types';
+import type { ImageRef } from './types';
 import { ensureFolder } from './folders';
 import { IMG_TAG, isImage } from './image-paths';
+import { isPdf, pageOfLink, pagePath, sayName } from './page-paths';
 export { isImage } from './image-paths';
 export interface ImageCandidate { value: string; label: string; articlePath?: string; articleLine?: number }
 /** An image's size in pixels, read by loading it. */
 export const imageSize = (url: string) => dimensions(url);
+/** The images that a note shows, and the PDFs that it shows or links to, with the page when the link names one. */
 export function articleImages(text: string, articlePath: string): ImageCandidate[] {
  const result: ImageCandidate[]=[];
  const add=(value:string,label:string,offset:number)=> {
+  const file=value.split(/[?#]/)[0];
+  if(isPdf(file)&&!/^[a-z][a-z\d+.-]*:/i.test(value)) {
+   const page=pageOfLink(value),path=page?pagePath(file,page):file;
+   if(!result.some(other=>other.value===path))result.push({value:path,label:sayName(path),articlePath,articleLine:text.slice(0,offset).split('\n').length-1});
+   return;
+  }
   if (!value || (!/^https?:\/\//i.test(value) && !isImage(value))) return;
   if (/^https?:\/\//i.test(value) && !isImage(value)) return;
   result.push({value,label:label || value.split('/').pop() || value,articlePath,articleLine:text.slice(0,offset).split('\n').length-1});
  };
- for (const m of text.matchAll(/!\[\[([^\]]+)\]\]/g)) { const [path,label]=m[1].split('|');add(path,label,m.index); }
+ for (const m of text.matchAll(/(!?)\[\[([^\]]+)\]\]/g)) { const [path,label]=m[2].split('|');if(m[1]||isPdf(path.split('#')[0]))add(path,label,m.index); }
  for (const m of text.matchAll(/!\[([^\]]*)\]\(\s*/g)) {
   let i=m.index+m[0].length;const start=i;let depth=0;
   if(text[i]==='<') {const end=text.indexOf('>',i);if(end>=0)add(text.slice(i+1,end),m[1],m.index);continue;}
@@ -61,7 +69,8 @@ function freeSnapshotPath(app:App,articlePath:string|undefined,hash:string,exten
 async function dimensions(url:string):Promise<{width:number;height:number}> {
  return new Promise((resolve,reject)=>{ const img=new Image();const timer=window.setTimeout(()=>{img.src='';reject(new Error('Image took too long to load.'));},20000);img.onload=()=>{window.clearTimeout(timer);resolve({width:img.naturalWidth,height:img.naturalHeight});};img.onerror=()=>{window.clearTimeout(timer);reject(new Error('This image could not be opened.'));};img.src=url; });
 }
-export async function prepareImage(app:App,candidate:ImageCandidate):Promise<MediaSource> {
+/** `pageSize` reads the size of a page of a PDF. */
+export async function prepareImage(app:App,candidate:ImageCandidate):Promise<ImageRef> {
  let file:TFile;let originalUrl:string|undefined;
  if(/^https?:\/\//i.test(candidate.value)) {
   originalUrl=candidate.value;
@@ -91,7 +100,8 @@ export async function prepareImage(app:App,candidate:ImageCandidate):Promise<Med
   const resolved=app.metadataCache.getFirstLinkpathDest(path,candidate.articlePath??'')??app.vault.getAbstractFileByPath(normalizePath(path));
   if(!(resolved instanceof TFile))throw new Error('Image not found in this vault.');file=resolved;
  }
- const size=await dimensions(app.vault.getResourcePath(file));
- if(!size.width||!size.height)throw new Error('Image dimensions could not be read.');
- return {path:file.path,...(originalUrl?{originalUrl}:{}),...(candidate.articlePath?{articlePath:candidate.articlePath}:{}),...size};
+ const page=isPdf(file.path)?pageOfLink(candidate.value):undefined,picture=page?pagePath(file.path,page):file.path;
+ // A page can take seconds to read. Its tab opens at once, and says there when the page cannot be shown.
+ if(!page){const size=await dimensions(app.vault.getResourcePath(file));if(!size.width||!size.height)throw new Error('Image dimensions could not be read.');}
+ return {path:picture,...(originalUrl?{originalUrl}:{}),...(candidate.articlePath?{articlePath:candidate.articlePath}:{})};
 }

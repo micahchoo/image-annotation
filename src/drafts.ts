@@ -1,3 +1,4 @@
+import { movedPath } from './page-paths';
 import type { Shelf } from './picture-shelf';
 import type { Draft } from './types';
 
@@ -52,7 +53,7 @@ export class Drafts {
         if (typeof one?.key !== 'string' || typeof one.path !== 'string' || typeof one.draft?.tool !== 'string' || this.known.has(one.key)) continue;
         const kept: Kept = { key: one.key, path: one.path, at: Number(one.at) || 0, draft: one.draft };
         this.known.add(kept.key); this.kept.add(kept);
-        for (const [from, to] of this.moves) if (kept.path === from) { kept.path = to; this.write(kept); }
+        for (const [from, to] of this.moves) { const path = movedPath(kept.path, from, to); if (path !== kept.path) { kept.path = path; this.write(kept); } }
       }
       this.isRead = true; this.moves = []; this.limit();
       for (const place of this.places) place.arrived();
@@ -128,7 +129,7 @@ export class Drafts {
   /** An image was renamed, or its regions were led to another one. */
   renamed(from: string, to: string): void {
     if (!this.isRead) this.moves.push([from, to]);
-    for (const place of [...this.places, ...this.leaving]) if (place.path === from) place.path = to;
-    for (const one of this.kept) if (one.path === from) { one.path = to; this.write(one); }
+    for (const place of [...this.places, ...this.leaving]) place.path = movedPath(place.path, from, to);
+    for (const one of this.kept) { const path = movedPath(one.path, from, to); if (path !== one.path) { one.path = path; this.write(one); } }
   }
 }

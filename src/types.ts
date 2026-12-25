@@ -1,10 +1,11 @@
 import type { Place } from './sight';
+import type { EditorAmount, Opener } from './scan-parts';
 import type { TFile } from 'obsidian';
 
 export interface Point { x: number; y: number }
 /** `digits` is there only when four decimals are too coarse for the shape: a note then holds this many. */
 export type Geometry = ({ type: 'rect'; x: number; y: number; width: number; height: number } | { type: 'polygon'; points: Point[] }) & { digits?: number };
-/** An image in the vault, the note it came from, and the web address it was saved from. */
+/** An image in the vault, the note it came from, and the web address it was saved from. A page of a PDF is an image too, with a path such as “paper.pdf#page=3”: see page-paths.ts. */
 export interface ImageRef { path: string; articlePath?: string; originalUrl?: string }
 /** An image with its size in pixels, read when it is opened. */
 export interface MediaSource extends ImageRef { width: number; height: number }
@@ -135,6 +136,10 @@ export interface RegionEditorOptions {
  /** Tells the owner something when the editor has no room for its status line. */
  notify?(message: string): void;
  onOpenArticle?: () => void;
+ /** Draws the parts of an image that no file holds: a page of a PDF. `imageUrl` then only has its size. */
+ drawn?: { opener(): Promise<Opener>; amount: EditorAmount };
+ /** The PDF that the page is in. */
+ pages?: { page: number; count: number; go: (page: number) => void; /** So many pages on from the one that was asked for last. */ step: (by: number) => void; openFile: () => void };
  onDuplicate?(region: Region): Promise<Region>;
  onInsert?(region: Region): void;
  /** Asks for a note, and adds the region at its end. */
@@ -160,6 +165,8 @@ export interface RegionEditorHandle {
  setRegions(regions: Region[]): void;
  /** The image was renamed or moved, and is now at this address. With `size` the file was written again. */
  setImage(url: string, path: string, size?: { width: number; height: number }): void;
+ /** The PDF has another number of pages now, or there is something to say about the page that was asked for: that it is being opened, or that it does not come. */
+ setPages(news: { count: number } | { says?: string; isOpening: boolean }): void;
  /** Discards a drawing in progress. False when there was nothing to discard. */
  cancel(): boolean;
  /** Does what a key means in the editor. True when it is the editor's key, so nothing else may act on it. */

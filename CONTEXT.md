@@ -6,6 +6,11 @@ region-note model); the old words are listed so nobody brings them back.
 **Image.** A picture in the vault. A web image becomes a **snapshot**: a local
 copy, saved once per content hash.
 
+**Page.** One page of a PDF. It is an image like any other: regions are on it, and the
+owner reads “paper.pdf, page 3”. No file holds it, so it is drawn when it is wanted. The
+plugin never writes a PDF. In code, the path of a page is `paper.pdf#page=3`, and only
+`page-paths.ts` takes such a path apart.
+
 **Source note.** The note an image came from. An image may have none.
 
 **Region.** A part of an image, marked with a **shape** (a rectangle or a
@@ -37,7 +42,7 @@ code, a limit.
 **Whole image.** The zoom at which all of the image is in view. In code, zoom 1.
 
 **100%.** One pixel of the image is one pixel of the screen. The owner reads
-this number; it is not the zoom in code.
+this number; it is not the zoom in code. A page has 300 pixels to the inch.
 
 **Overview.** The small copy of the whole image, with a frame around the part in
 view.
