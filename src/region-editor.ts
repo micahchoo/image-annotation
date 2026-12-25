@@ -836,6 +836,7 @@ export function mountRegionEditor(container: HTMLElement, options: RegionEditorO
     menu.addItem((item) => item.setTitle('Zoom to region').setIcon('zoom-in').onClick(act((region) => { select(region, 'none'); sight.jump('region', cropBox(shownOf(region)), region.id); })));
     menu.addItem((item) => item.setTitle('Open region note').setIcon('file-text').onClick(act((region) => options.onOpenNote(region))));
     if (options.onInsertElsewhere) menu.addItem((item) => item.setTitle('Insert in note…').setIcon('file-input').onClick(act((region) => options.onInsertElsewhere?.(region))));
+    if (options.onCompare) menu.addItem((item) => item.setTitle('Compare with…').setIcon('columns-2').onClick(act((region) => options.onCompare?.(region))));
     if (options.onUpdate) menu.addItem((item) => item.setTitle('Set position and size…').setIcon('ruler').onClick(act((region) => { select(region, 'none'); if (mode !== 'select') { toolChosen = true; setMode('select'); } askForNumbers(); })));
     if (options.onUpdate) menu.addItem((item) => item.setTitle('Redraw shape').setIcon('square-dashed').onClick(act(redraw)));
     menu.addItem((item) => item.setTitle('Draw same shape again').setIcon('copy-plus').onClick(act((region) => { select(region, 'none'); drawAgain(); })));
@@ -1617,6 +1618,12 @@ export function mountRegionEditor(container: HTMLElement, options: RegionEditorO
     askForName(geometry, { isPointed: true });
   }) as EventListener);
   listen(stage, 'pointercancel', dropPointer);
+  // Obsidian takes the tab out of the page and puts it back when it splits it the other way. The pointer is still down, but
+  // from then on its events go to what is under it: the drag stood still, and went on later with no button down.
+  listen(root, 'lostpointercapture', ((event: PointerEvent) => {
+    if (!drag && !drawingStart && !isPlacing && !stroke && !hand) return;
+    try { (hand ? viewport : svg).setPointerCapture?.(event.pointerId); } catch { touches.forget(); dropPointer(); }
+  }) as EventListener);
 
   /**
    * Does what a key means here. True when the key is the editor's, and Obsidian must not act on it:

@@ -1,4 +1,4 @@
-import { parseYaml, type App, type MarkdownView, type TAbstractFile, type TFile } from 'obsidian';
+import { parseYaml, type App, type TAbstractFile, type TFile } from 'obsidian';
 import type { BrokenRegion, Geometry, ImageRef, KeptNote, LastKnown, LineChange, NoteChange, NoteMove, PathSnapshot, Region, RestoredNote } from './types';
 import { ensureFolder } from './folders';
 import { geometryIsUsable } from './geometry';
@@ -6,6 +6,7 @@ import { snapshotSourceName } from './image-paths';
 import { CROP_LANGUAGE, P, formatShape, freeName, idFromPath, isShapeLike, isWhole, linkTarget, linksImage, newRegionNote, parseShape, propertyText, readRegion, setShape, shapeOf, signsOf, swapShape, titleOf } from './region-note';
 import { headOf, lineWith, propertyLine, swapLines, yamlOf } from './note-properties';
 import { isSameNote, linkTargets, rewriteLinks } from './note-links';
+import { changeNote, outsideSeen, saveOpen } from './open-notes';
 import { copyId, haveOneOrigin, isNamedAsCopy, whichNote, type RegionRef } from './same-region';
 
 /** The plugin's folder, and the index inside it that Image Graph reads. Neither name may change. */
@@ -192,7 +193,7 @@ export class RegionStore {
     let before = '';
     const check = (found: string) => { if (expected !== undefined && found !== expected) throw new Refused('its shape was changed somewhere else'); before = found; };
     let unusual = false;
-    await this.app.vault.process(this.fileOf(region), (text) => {
+    await changeNote(this.app, this.fileOf(region), (text) => {
       const found = shapeOf(text), id = propertyLine(text, P.id);
       if (typeof id !== 'string' && id.value && !haveOneOrigin(id.value, region.id)) throw new Refused('another region is in its note now');
       if (found === undefined) { unusual = true; return text; }
@@ -230,7 +231,7 @@ export class RegionStore {
   /** The region's note as it is now, unsaved words included, so it can be brought back or compared. */
   async keep(ref: string | RegionRef): Promise<KeptNote> {
     const region = this.require(ref), file = this.fileOf(region);
-    await this.saveOpen(file);
+    await saveOpen(this.app, file);
     const bytes = await this.app.vault.readBinary(file), { ctime, mtime } = file.stat;
     return { region, bytes, dates: { ctime, mtime }, ...this.filesOf(region), links: linkTargets(textOf(bytes), (path) => this.app.metadataCache.getFirstLinkpathDest(path, file.path)) };
   }
@@ -287,10 +288,9 @@ export class RegionStore {
    * names the lines to change, or refuses. No other byte changes. `asIs` writes the lines with their own line ends.
    */
   async changeLines(file: TFile, id: string, edit: (text: string) => { before: string; after: string }, asIs = false): Promise<LineChange> {
-    await this.saveOpen(file);
     const last = this.known.get(file.path);
     let change: LineChange | undefined;
-    await this.app.vault.process(file, (text) => {
+    await changeNote(this.app, file, (text) => {
       const lines = edit(text), next = swapLines(text, lines.before, lines.after, asIs);
       if (next === undefined) throw new Refused('its properties were changed somewhere else');
       change = { file, id, before: next.before, after: next.after, ...(last ? { last: { ...last } } : {}) };
@@ -429,7 +429,9 @@ export class RegionStore {
   private async moveTo(region: Region, title: string): Promise<Region> {
     if (title === region.title) return region;
     const notePath = pathIn(parentOf(region.notePath), title);
-    await this.app.fileManager.renameFile(this.fileOf(region), notePath);
+    const file = this.fileOf(region);
+    await outsideSeen(this.app, file);
+    await this.app.fileManager.renameFile(file, notePath);
     this.forget(region.notePath); this.moved.set(notePath, region.id);
     const renamed = { ...region, title, notePath };
     this.remember(renamed);
@@ -538,15 +540,7 @@ export class RegionStore {
   }
 
   /** The text of a note, with what is typed in an open editor and not saved yet. */
-  async textNow(file: TFile): Promise<string> { await this.saveOpen(file); return this.app.vault.read(file); }
-
-  /** Writes what is typed in open tabs of a note, so that a change starts from the note as it is seen. */
-  private async saveOpen(file: TFile): Promise<void> {
-    for (const leaf of this.app.workspace.getLeavesOfType('markdown')) {
-      const view = leaf.view as Partial<MarkdownView>;
-      if (view.file?.path === file.path) await view.save?.();
-    }
-  }
+  async textNow(file: TFile): Promise<string> { await saveOpen(this.app, file); return this.app.vault.read(file); }
 
   /** The path of a missing image when it was last seen, from the link a note still has to it. */
   private whereWas(link: string, notePath: string): string | undefined {
@@ -568,7 +562,7 @@ export class RegionStore {
     else if (holder && holder !== file.path) {
       const { id: shared } = region, id = copyId(shared, shortHash(file.path));
       let unusual = false;
-      await this.app.vault.process(file, (text) => {
+      await changeNote(this.app, file, (text) => {
         const found = propertyLine(text, P.id);
         if (typeof found === 'string') { unusual = true; return text; }
         return (found.value === shared ? swapLines(text, found.line, lineWith(found.line, id))?.text : undefined) ?? text;

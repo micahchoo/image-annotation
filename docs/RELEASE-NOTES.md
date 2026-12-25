@@ -1,3 +1,32 @@
+# 0.10.0
+
+Compare regions side by side. Tested on the desktop and in phone emulation, on Obsidian 1.16.2. Not tested on a phone or with a real screen reader.
+
+- **Compare image regions** is a new command. Select crops, up to 12, and see these regions beside each other in one tab, each with the text of its note below it. Before, you opened two editors, or looked at one crop after the other in a note.
+- **Same size** makes each region fill its place. **Same scale** makes one pixel of each image equally large. That is the true scale only if the images have the same resolution, and the tab says so.
+- The images zoom and move together, with the mouse, two fingers or keys. You can also move one image alone.
+- **Keep in a note** writes a normal note that embeds these regions. Any note that embeds two or more regions is a comparison: open it and run the command.
+- Select the name of a region to open its note beside the images, and write while you look.
+- **Compare with…** in the menu of a region in the editor compares it with one other region.
+- **Insert image region** now shows the crop of each region. Before, it showed only names.
+- The search finds “İstanbul” when you type "istanbul". It ignores accents.
+- If two images or two source notes have the same name, **Filter…** shows their folders.
+- When you rename an image or a source note that you use as a filter, the filter follows it.
+- Fixed: a region on an SVG file that has no width and height of its own had an empty card in **Browse image regions**.
+- Fixed: when a sync wrote a note with Windows line ends while you repaired its region, a line of the sync could be lost. In our test this was 23 of 320 repairs, and is now 2. Obsidian itself can still lose such a line.
+- Fixed: if the editor was split above or below while you dragged a region, the drag stopped, and could go on later with no button pressed. The drag now goes on.
+
+Limits:
+
+- You cannot turn an image, lay one image over another, or measure in centimetres.
+- When a note with Windows line ends is open for editing and the plugin changes it, the note gets the line ends of Obsidian. Obsidian does the same when you type in it.
+- If you split the editor while a finger holds a region, and then lift the finger without a movement, the region can look moved when it is not. It is not saved in the new place.
+- On a phone, an image with more than 50 million pixels is not shown in a comparison.
+- While you compare very large images, Obsidian uses more memory. With three images of 140 to 280 million pixels, it was at most 2.5 GB in our test, and 1.3 GB after the tab was closed.
+- Obsidian with version 0.9.0 of this plugin shows a tab of a comparison as "Plugin no longer active". The note of a comparison works there.
+
+Region notes keep their format.
+
 # 0.9.0
 
 Find a region by what it looks like. Tested on the desktop and in phone emulation, on Obsidian 1.16.2. Not tested on a phone or with a real screen reader.

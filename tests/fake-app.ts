@@ -49,6 +49,8 @@ export function fakeApp(notes: Record<string, string>, given = ['Media/pic.jpg',
       readBinary: async (f: { path: string }) => new TextEncoder().encode(files.get(f.path)!).buffer,
       process: async (f: { path: string }, edit: (text: string) => string) => { files.set(f.path, edit(files.get(f.path)!)); },
       adapter: {
+        /** As Obsidian knows it. A test that lets a sync write gives another answer here. */
+        stat: vi.fn(async (path: string): Promise<{ mtime: number; size?: number } | null> => (files.has(path) || images.includes(path) ? { ...file(path).stat } : null)),
         exists: async (path: string) => files.has(path) || path in hidden,
         list: vi.fn(async (folder: string) => ({ folders: [], files: Object.keys(hidden).filter((path) => path.startsWith(`${folder}/`)) })),
         read: async (path: string) => hidden[path],

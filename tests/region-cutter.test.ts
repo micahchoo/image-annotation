@@ -33,3 +33,8 @@ it('knows the size before it opens a large image on the page, and leaves it', as
   const open = new DeviceCutter().open(new Blob(), 'a.jpg'); threads[0].answer({ problem: 'no' });
   await expect(open).rejects.toThrow(); expect(pages[0].decode).not.toHaveBeenCalled();
 });
+it('gives an SVG without a size of its own the size that the browser says, and leaves one that has it', async () => {
+  size = { naturalWidth: 200, naturalHeight: 150 }; const opened = async (head: string) => { vi.mocked(URL.createObjectURL).mockClear(); expect(await new DeviceCutter().open(new Blob([`<svg xmlns="http://www.w3.org/2000/svg" ${head} viewBox="0 0 400 300"><rect width="9" height="9"/></svg>`]), 'a.svg')).toBe(30000); return Promise.all(vi.mocked(URL.createObjectURL).mock.calls.map(([blob]) => (blob as Blob).text())); };
+  for (const head of ['', 'width="100%" height="100%"', 'width="400"', 'width="auto"']) { const texts = await opened(head); expect(texts, head).toHaveLength(2); expect(texts[1].slice(0, texts[1].indexOf('>'))).toMatch(/width="200"/); expect(texts[1]).toMatch(/height="150"/); }
+  expect(await opened('width="400" height="300px"')).toHaveLength(1);
+});

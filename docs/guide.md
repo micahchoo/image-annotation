@@ -19,7 +19,7 @@ There are five ways to add the embed:
 - In the editor, select the region, then select **Insert in <note>**. The embed goes on a new line at the cursor of the note you were last in. Region notes do not count. If that note is in reading view, the embed goes at its end.
 - Select **Insert in…**, or right-click the region and select **Insert in note…**, then choose any note. The embed goes at the end of that note.
 - Drag the region's name from the editor's list into a note.
-- Run **Image Annotation: Insert image region** in a note and choose the region.
+- Run **Image Annotation: Insert image region** in a note and choose the region. The list shows the crop of each region.
 - Type `![[` and the region's name.
 
 To see every note that uses a region, look at the region note's backlinks, or at **Used in** in the editor.
@@ -55,18 +55,58 @@ Run **Image Annotation: Browse image regions**. A tab opens with a crop of each 
 | Put the regions in groups | Select **By image** or **By source note**. The title of a group opens its image or its note |
 | See only one image, source note or tag | Select **Filter…**, or right-click a crop and select **Show only** |
 | Take a filter away | Select it beside **Filter…** |
+| Compare regions | Select **Select**, or hold Ctrl (Cmd on a Mac) and select the crops. See [Compare regions side by side](#compare-regions-side-by-side) |
 
 When you search, a region with the words in its name comes first. If only the text has the words, you see that part of the text below the crop.
-A filter on a tag also shows the tags below it: `#body` shows `#body/hand` too. With two filters, you see the regions that fit both.
+A filter on a tag also shows the tags below it: `#body` shows `#body/hand` too. With two filters, you see the regions that fit both. If you rename the image or the source note of a filter, the filter follows it.
+The search ignores accents: `istanbul` also finds “İstanbul”. If two images have the same name, **Filter…** shows their folders too.
 
 **With keys:** type words and press Enter to open the first region. Press Down to go to the crops, and use the arrow keys, Page Up, Page Down, Home and End. Enter opens a region. Ctrl+F (Cmd+F on a Mac) goes to the search field, and Esc empties it.
 
-**A region that cannot be shown** has an icon and the reason in place of its crop. Select it to go to its repair. If you know that an image is damaged, replace its file, and the crops come back. An exception is an SVG file that has no width and height of its own: its regions have an empty card here. The note and the editor show them.
+**A region that cannot be shown** has an icon and the reason in place of its crop. Select it to go to its repair. If you know that an image is damaged, replace its file, and the crops come back.
 
 When a sync brings or deletes regions, what you look at stays in its place. For half a second after such a change, a click does nothing, so that you do not open another region by mistake.
 The tab remembers the words, the order, the filters and the place, also after Obsidian starts again.
 
 The crops are made while you look, and are not kept on the device. A crop on a very large scan can take a second. On a phone, an image with more than 50 million pixels is not opened for this tab; you see the name, and you can open the region.
+
+## Compare regions side by side
+
+You marked a hand in one portrait and a hand in another. A comparison shows them in one tab, at the same time.
+
+**Choose the regions.** There are four ways:
+
+- Run **Image Annotation: Compare image regions**. The tab with all crops opens. Select the crops, up to 12, then select **Compare**. The number on a crop is its place in the comparison.
+- Open a note that embeds two or more regions, and run the same command. You can also right-click the note in the file list and select **Compare its image regions**.
+- In the editor, right-click a region, select **Compare with…** and choose another region.
+- In a comparison, select **Add…** to add one more region.
+
+**Choose the size.**
+
+| Button | What you see |
+| --- | --- |
+| **Same size** | Each region fills its place, so you can compare the forms |
+| **Same scale** | One pixel of each image is equally large. This is the true scale only if the images have the same resolution, for example pages from one scanner. The plugin does not know the resolution |
+
+The number below an image tells how large you see it: at 100%, one pixel of the image is one pixel of the screen.
+
+**Look closely.** The images zoom and move together. To move one image alone, select the button with the link; select it again to move them together from there.
+
+| To do this | Mouse | Finger | Keys, on an image |
+| --- | --- | --- | --- |
+| Zoom | Ctrl (Cmd on a Mac) and the wheel | Two fingers | + and − |
+| Move | Drag, or turn the wheel | Drag | Arrow keys. With Shift, a longer way |
+| Go back to the regions | **Back to the regions** | **Back to the regions** | 0 |
+
+If the comparison is longer than the tab, the wheel scrolls the tab. On a phone, drag the words below the images to scroll.
+
+**Write what you see.** The words below an image are the text of its region note. Select the name of the region to open that note beside the images. On a phone, the note opens in a tab of its own.
+
+**Keep the comparison.** Select **Keep in a note**. You get a normal note with one embed for each region, such as `![[Seal of 1201]]`, and you can write between them. A region that the plugin cannot read is in the note too, and is shown there when you have repaired it. The note works without this plugin's comparison: it shows the regions one below the other. From then on, the tab shows the regions of that note. **Add…** puts the new region at the end of the note. **Take away** takes a region out of the tab, and the note keeps it.
+
+A comparison that you do not keep stays in its tab, also after Obsidian starts again. It is gone when you close the tab.
+
+You cannot turn an image, lay one image over another, or measure in centimetres.
 
 ## Edit a region
 

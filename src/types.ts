@@ -139,6 +139,8 @@ export interface RegionEditorOptions {
  onInsert?(region: Region): void;
  /** Asks for a note, and adds the region at its end. */
  onInsertElsewhere?(region: Region): void;
+ /** Lets the owner choose another region, and shows the two beside each other. */
+ onCompare?(region: Region): void;
  /** The name of the note an insert would go into, or undefined when no note is open. Never a region's own note. */
  insertTarget?(): string | undefined;
  /** What a region dragged from the list drops into a note as. */

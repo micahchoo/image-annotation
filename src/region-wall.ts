@@ -1,5 +1,6 @@
 import { setIcon } from 'obsidian';
-import { browse, limitsIn, lineOf, linesIn, nameOf, ORDERS, isSameLimit, stepOn, wallOf, withLimit, wordFor, type Entry, type Found, type Group, type Limit, type Order, type Wall, type Wish } from './browse-list';
+import { browse, followed, limitsIn, lineOf, linesIn, nameOf, ORDERS, isSameLimit, stepOn, wallOf, withLimit, wordFor, type Choice, type Entry, type Found, type Group, type Limit, type Order, type Wall, type Wish } from './browse-list';
+import { MOST } from './compare-sight';
 import { counted } from './repairs';
 import type { NoCrop, Wanted } from './region-crops';
 
@@ -16,11 +17,14 @@ export interface WallOptions {
   crops(rest: (path: string) => Wanted[], ready: () => void): CropSource;
   /** A press on a region: shows it large, or leads to its repair. */
   open(entry: Entry): void;
-  menu(entry: Entry, event: MouseEvent, limit: (to: Limit) => void): void;
+  /** `pick` begins to select regions, with this one. */
+  menu(entry: Entry, event: MouseEvent, limit: (to: Limit) => void, pick: () => void): void;
+  /** Shows the regions of these notes beside each other. */
+  compare(notePaths: string[]): void;
   /** The heading of a group: opens its image or its note. */
   openGroup(group: Group): void;
   /** Lets the owner choose what to limit the wall to. */
-  choose(limits: Array<{ limit: Limit; count: number }>, chosen: (limit: Limit) => void): void;
+  choose(limits: Choice[], chosen: (limit: Limit) => void): void;
   /** What to say of a region whose picture changed under it. */
   isChanged(notePath: string): boolean;
   /** There are no regions at all. */
@@ -68,6 +72,9 @@ export class RegionWall {
   private cards = new Map<string, Card>(); private headings = new Map<Group, HTMLElement>();
   /** The region that the keys go on from. */
   private current?: string;
+  /** The notes of the regions that the owner selects to compare, in the order of the presses. Undefined while a press opens a region. */
+  private picked?: string[]; private readonly picker: HTMLElement; private readonly pickButton: HTMLElement;
+  private readonly pickSays: HTMLElement; private readonly compareButton: HTMLButtonElement;
   private texts = new Map<string, { mtime: number; text: string }>();
   /** Where to be once the regions are read and the tab has a size. */
   private seek?: { notePath: string; below: number };
@@ -84,6 +91,7 @@ export class RegionWall {
     this.order = bar.createEl('select', { cls: 'dropdown ia-wall__order', attr: { 'aria-label': 'Order' } });
     for (const [value, text] of Object.entries(ORDERS)) this.order.createEl('option', { value, text });
     this.filter = bar.createEl('button', { cls: 'ia-wall__filter', text: 'Filter…', attr: { dir: 'auto' } });
+    this.pickButton = bar.createEl('button', { cls: 'ia-wall__select', text: 'Select', attr: { 'aria-pressed': 'false' } });
     this.chips = bar.createDiv({ cls: 'ia-wall__chips' });
     this.status = bar.createDiv({ cls: 'ia-wall__status', attr: { role: 'status', 'aria-live': 'polite', dir: 'auto', id: `ia-wall-${++named}` } });
     // Named by the line that counts the regions. A label would show as a tooltip over all of the wall.
@@ -92,6 +100,10 @@ export class RegionWall {
     new Card(this.probe, true); this.probe.createDiv({ cls: 'ia-wall__heading', text: 'A' });
     this.nothing = this.scroller.createDiv({ cls: 'ia-wall__nothing' }); this.nothing.hide();
     this.canvas = this.scroller.createDiv({ cls: 'ia-wall__canvas' }); this.rows = this.canvas.createDiv({ cls: 'ia-wall__rows' });
+    // Under the wall, so that nothing on it moves when this comes.
+    this.picker = root.createDiv({ cls: 'ia-wall__picker' }); this.compareButton = this.picker.createEl('button', { cls: 'mod-cta', text: 'Compare' }); this.picker.createEl('button', { text: 'Cancel' }).addEventListener('click', () => this.stopPicking());
+    // Behind the buttons: its words change their length, and at the other end is the status bar of Obsidian.
+    this.pickSays = this.picker.createDiv({ cls: 'ia-wall__picked', attr: { role: 'status', 'aria-live': 'polite', dir: 'auto' } }); this.picker.hide();
     this.crops = options.crops((path) => this.all.flatMap(({ entry }) => (entry.image === path ? wantedOf(entry) : [])), () => this.soon());
     this.take(state); this.listen();
     this.draw();
@@ -119,23 +131,53 @@ export class RegionWall {
     });
     this.order.addEventListener('change', () => this.afresh());
     this.filter.addEventListener('click', () => this.options.choose(limitsIn(this.all).filter(({ limit }) => !this.limits.some((held) => isSameLimit(held, limit))), (limit) => this.limit(limit)));
+    this.root.addEventListener('keydown', (event) => { if (event.key === 'Escape' && this.picked && !event.defaultPrevented) { event.preventDefault(); event.stopPropagation(); this.stopPicking(); } });
+    this.pickButton.addEventListener('click', () => { if (this.picked) this.stopPicking(); else this.pick(); });
+    this.compareButton.addEventListener('click', () => { const { picked = [] } = this; if (picked.length < 2) return; this.stopPicking(); this.options.compare(picked); });
     scroller.addEventListener('scroll', () => { if (!this.isSeen) return; this.soon(); this.options.onState(); }, { passive: true });
     rows.addEventListener('click', (event) => {
       const found = this.under(event);
       if (!found) return;
       // A click made by a key has no detail. The focus moves only with the owner, so a key is safe.
       if (event.detail && performance.now() - this.movedAt < STILL) return;
-      this.current = found.entry.notePath; this.stops(); this.options.open(found.entry);
+      this.current = found.entry.notePath; this.stops();
+      if (this.picked || event.ctrlKey || event.metaKey) this.pick(found.entry); else this.options.open(found.entry);
     });
     rows.addEventListener('contextmenu', (event) => {
       const found = this.under(event);
       if (!found) return;
-      event.preventDefault(); this.current = found.entry.notePath; this.stops(); this.options.menu(found.entry, event, (limit) => this.limit(limit));
+      event.preventDefault(); this.current = found.entry.notePath; this.stops(); this.options.menu(found.entry, event, (limit) => this.limit(limit), () => { if (!this.picked?.includes(found.entry.notePath)) this.pick(found.entry); });
     });
     rows.addEventListener('focusin', (event) => { const found = this.under(event); if (found) { this.current = found.entry.notePath; this.stops(); } });
     scroller.addEventListener('keydown', (event) => this.key(event));
   }
   private under(event: Event): Found | undefined { const card = (event.target as Element).closest<HTMLElement>('.ia-wall__card'), at = card?.dataset.note === undefined ? undefined : this.places.get(card.dataset.note); return at === undefined ? undefined : this.all[at]; }
+
+  // Regions to compare ------------------------------------------------------
+
+  /** From now on a press selects. With a region, that one is selected, or left out again. */
+  pick(entry?: Entry) {
+    this.picked ??= []; let says: string | undefined;
+    if (entry) {
+      const at = this.picked.indexOf(entry.notePath);
+      if (at >= 0) this.picked.splice(at, 1); else if (!isWanted(entry)) says = `“${entry.title}” cannot be shown, so it cannot be compared.`; else if (this.picked.length >= MOST) says = `${MOST} regions can be compared at a time.`; else this.picked.push(entry.notePath);
+    }
+    this.drawPicked(says);
+  }
+  private stopPicking() { const had = this.picker.contains(this.root.ownerDocument.activeElement); this.picked = undefined; this.drawPicked(); if (had) this.pickButton.focus({ preventScroll: true }); }
+  private drawPicked(says?: string) {
+    const { picked } = this, count = picked?.length ?? 0;
+    this.picker.toggle(!!picked); this.root.toggleClass('is-picking', !!picked); this.pickButton.setAttribute('aria-pressed', String(!!picked)); this.pickButton.toggleClass('is-active', !!picked);
+    this.pickSays.setText(says ?? (count ? `${counted(count, 'region')} selected` : 'Select the regions to compare')); this.compareButton.disabled = count < 2;
+    // The bar takes some of the height.
+    this.sizes = this.measure(); this.show();
+  }
+  /** A note, an image or a source note has another path now. */
+  renamed(oldPath: string, path: string) {
+    this.picked = this.picked?.map((held) => (held === oldPath ? path : held)); if (this.current === oldPath) this.current = path;
+    if (!this.limits.some(({ kind, value }) => kind !== 'tag' && value === oldPath)) return;
+    this.limits = followed(this.limits, oldPath, path); this.options.onState(); this.refresh();
+  }
 
   // What is on the wall -----------------------------------------------------
 
@@ -149,7 +191,7 @@ export class RegionWall {
     this.ask(); const { words } = this;
     // A region that has them in its name is certain. Else the notes are read first.
     if (!this.all.length || this.all[0].says !== undefined) await this.read();
-    if (!this.isEnded && words === this.words && words === this.input.value && this.all.length) { this.current = this.all[0].entry.notePath; this.options.open(this.all[0].entry); }
+    if (!this.isEnded && words === this.words && words === this.input.value && this.all.length) { const [{ entry }] = this.all; this.current = entry.notePath; if (this.picked) this.pick(entry); else this.options.open(entry); }
   }
 
   /** Something changed in the vault. Many changes at once are one drawing. */
@@ -161,13 +203,14 @@ export class RegionWall {
   private draw(): void {
     // A tab that is not seen has no size. It is drawn when it gets one.
     if (this.isEnded || !this.isSeen) return;
-    const { isAsked } = this, anchor = isAsked ? undefined : this.seek ?? this.anchor(), before = this.all;
+    let isFewer = false; const { isAsked } = this, anchor = isAsked ? undefined : this.seek ?? this.anchor(), before = this.all;
     const entries = this.isStale ? this.options.entries() : undefined;
     if (this.isStale && !entries) { this.status.setText('Reading the regions…'); return; }
     if (entries) {
       if (this.words.trim()) void this.read(entries);
       this.isStale = false; this.groups = browse(entries, this.wish, (path) => this.texts.get(path)?.text ?? '');
       this.all = this.groups.flatMap(({ found }) => found); this.places = new Map(this.all.map(({ entry }, at) => [entry.notePath, at]));
+      if (this.picked) { const there = new Set(entries.filter(isWanted).map(({ notePath }) => notePath)), left = this.picked.filter((path) => there.has(path)); isFewer = left.length < this.picked.length; this.picked = left; }
       this.say(entries.length);
       if (!isAsked && before.some(({ entry }, at) => this.all[at]?.entry.notePath !== entry.notePath)) this.movedAt = performance.now();
     }
@@ -176,7 +219,7 @@ export class RegionWall {
     this.wall = wallOf(this.groups, this.sizes.columns, this.sizes); this.canvas.style.height = `${this.wall.height}px`; this.seek = undefined; this.isAsked = false;
     const kept = anchor && this.stillThere(anchor.notePath, before);
     if (isAsked) this.scroller.scrollTop = 0; else if (anchor && kept !== undefined) this.scroller.scrollTop = lineOf(this.wall, kept)!.top - anchor.below;
-    this.show();
+    if (isFewer) this.drawPicked(); else this.show();
   }
   private measure() { return (this.options.measure ?? measured)(this.probe, this.scroller); }
   /** A tab behind another one has no size, and says that it is scrolled to its top. */
@@ -258,7 +301,7 @@ export class RegionWall {
   private fill(card: Card, { entry, says }: Found, place: number) {
     const { image, article, title, fault, problem, notePath } = entry, isChanged = !fault && this.options.isChanged(notePath), [wanted] = wantedOf(entry), crop = wanted && this.crops.at(wanted), none = fault ? fault === 'image' ? 'The image is missing' : 'Cannot be shown' : typeof crop === 'string' ? NO_CROP[crop] : undefined;
     const from = this.order.value === 'image' ? article && nameOf(article) : image && nameOf(image);
-    card.el.dataset.note = notePath; card.el.toggleClass('is-broken', !!fault);
+    card.el.dataset.note = notePath; card.el.toggleClass('is-broken', !!fault); card.pick(this.picked && this.picked.indexOf(notePath) + 1);
     card.fill({ title, sub: says ?? (isChanged ? 'The picture changed' : from ?? ''), says: [title, image && `on ${nameOf(image)}`, problem ?? none, isChanged && 'the picture changed under it'].filter(Boolean).join(', '), place: `${place + 1} of ${this.all.length}`, none, isBroken: !!fault, crop: crop instanceof Blob ? crop : undefined });
   }
 
@@ -301,7 +344,7 @@ interface Face { title: string; sub: string; /** For a screen reader, and for a 
 /** One region: its crop, its name, and where it is from. */
 class Card {
   readonly el: HTMLElement; private readonly box: HTMLElement; private readonly title: HTMLElement; private readonly sub: HTMLElement;
-  private crop?: Blob; private url?: string; private none?: string; private image?: HTMLImageElement;
+  private crop?: Blob; private url?: string; private none?: string; private image?: HTMLImageElement; private badge?: HTMLElement;
   constructor(parent?: HTMLElement, isProbe = false) {
     const make = { cls: 'ia-wall__card' }; this.el = isProbe ? createDiv(make) : createEl('button', make); parent?.append(this.el);
     this.box = this.el.createDiv({ cls: 'ia-wall__crop' }); this.title = this.el.createDiv({ cls: 'ia-wall__title', text: 'A' }); this.sub = this.el.createDiv({ cls: 'ia-wall__sub', text: 'A' });
@@ -316,6 +359,12 @@ class Card {
       if (none) { setIcon(this.box.createDiv({ cls: 'ia-wall__none' }), isBroken ? 'image-off' : 'image-minus'); this.box.createDiv({ cls: 'ia-wall__why', text: none }); }
       else if (crop) { this.image = this.box.createEl('img', { attr: { alt: '', draggable: 'false' } }); this.url = URL.createObjectURL(crop); this.image.src = this.url; }
     }
+  }
+  /** Its number among the selected regions, 0 when it is not selected. Undefined while nothing is selected here. */
+  pick(number?: number) {
+    this.el.toggleClass('is-picked', !!number); if (number === undefined) this.el.removeAttribute('aria-pressed'); else this.el.setAttribute('aria-pressed', String(number > 0));
+    if (!number) { this.badge?.remove(); this.badge = undefined; return; }
+    this.badge ??= this.el.createDiv({ cls: 'ia-wall__badge', attr: { 'aria-hidden': 'true' } }); if (this.badge.textContent !== String(number)) this.badge.textContent = String(number);
   }
   end() { if (this.url) URL.revokeObjectURL(this.url); this.url = this.crop = undefined; }
 }

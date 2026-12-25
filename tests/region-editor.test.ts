@@ -144,6 +144,13 @@ describe('draw, then name at the shape', () => {
   });
 });
 
+it('goes on with a drag when a split takes the pointer from the image, and ends it when the pointer is up', () => {
+  const svg = mount(), again = vi.fn(); svg.setPointerCapture = again; pointer(svg, 'pointerdown', 10, 10); pointer(svg, 'pointermove', 40, 40); again.mockClear();
+  pointer(svg, 'lostpointercapture', 40, 40); expect(again).toHaveBeenCalledOnce(); pointer(svg, 'pointerup', 50, 50); expect(namer()).toBeTruthy(); pointer(svg, 'lostpointercapture', 50, 50); expect(again).toHaveBeenCalledOnce();
+  key(q('.region-editor'), 'Escape'); pointer(svg, 'pointerdown', 10, 10); pointer(svg, 'pointermove', 40, 40); again.mockImplementation(() => { throw new Error('NotFoundError'); });
+  pointer(svg, 'lostpointercapture', 40, 40); expect(q('.region-editor__draft')).toBeNull();
+});
+
 describe('finishing a polygon', () => {
   const three = (svg: SVGSVGElement) => { key(q('.region-editor'), 'p'); pointer(svg, 'pointerdown', 10, 10); pointer(svg, 'pointerdown', 50, 10); pointer(svg, 'pointerdown', 30, 40); };
 

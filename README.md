@@ -12,6 +12,7 @@ Mark part of an image. The part becomes a note you can write in and embed anywhe
 - Draw and change a region with a mouse, a finger, a pen, or keys alone, to the exact pixel.
 - Zoom into a large scan until each pixel is a square, and see where you are in the whole image.
 - Find a region by what it looks like, among thousands of crops.
+- Compare regions of different images side by side, at the same size or the same scale.
 - Rename, reshape, or delete a region, and undo it. When you rename a region, links to it follow.
 
 Images can come from your vault, or from web images in a note.
@@ -50,6 +51,15 @@ Press Z to see the selected region close up. The [guide](docs/guide.md#look-clos
 
 Right-click a crop to open its note, to insert the region in a note, or to see only the regions of the same image. On a phone, press and hold it.
 The [guide](docs/guide.md#find-a-region-again) tells you how to group and filter the regions.
+
+## Compare regions side by side
+
+1. Run **Image Annotation: Compare image regions**. The tab with all crops opens.
+2. Select two or more crops, up to 12, and select **Compare**. The regions are beside each other, each with your words below it.
+3. Hold Ctrl (Cmd on a Mac) and turn the mouse wheel to zoom. Drag to move. All images zoom and move together.
+4. Select **Keep in a note** to get a note that embeds these regions, and write in it what you see.
+
+If a note already embeds two or more regions, open that note and run the same command. The [guide](docs/guide.md#compare-regions-side-by-side) tells you more.
 
 ## Use the keyboard
 

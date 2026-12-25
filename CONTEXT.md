@@ -46,6 +46,14 @@ view.
 is too large for the browser's own way: all of it with few pixels, and the part
 in view with all of them.
 
+**Comparison.** Regions beside each other in one tab, at the same time. It is
+kept as a note that embeds them; the tab remembers only how they are looked at.
+
+**Same size**, **same scale.** Two ways to see a comparison. Same size: each
+region fills its place. Same scale: one pixel of each image is equally large.
+That is the true scale only when the images have the same resolution, which the
+plugin does not know.
+
 ## Retired words
 
 **Connection**, **attachment**, **caption**, **caption file**, **reference

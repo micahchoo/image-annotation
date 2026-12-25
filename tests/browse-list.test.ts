@@ -25,12 +25,21 @@ describe('words', () => {
   it('find an accent in both of its forms', () => { expect(names([entry('Ha\u0308nde')], { words: 'H\u00e4nde' })).toHaveLength(1); });
 });
 
+it('finds a name without its accents, also the capital İ, and shows the right place in a text', () => {
+  expect(names([entry('İstanbul'), entry('Hände')], { words: 'istanbul' })).toEqual(['İstanbul']); expect(names([entry('İstanbul')], { words: 'ISTANBUL' })).toEqual(['İstanbul']); expect(names([entry('Hände')], { words: 'hande' })).toEqual(['Hände']); expect(names([entry('हिन्दी'), entry('हन्दी')], { words: 'हिन्दी' })).toEqual(['हिन्दी']);
+  texts['Regions/Long.md'] = `${'İİ a\u0308 '.repeat(12)}the harbour wall`; expect(find([entry('Long')], { words: 'harbour' })[0].found[0].says).toMatch(/^….*harbour wall$/);
+});
+
 describe('limits', () => {
   const all = [entry('A', { tags: ['#body/hand'], article: 'Day.md' }), entry('B', { tags: ['#body'] }), entry('C', { tags: ['#bodyguard'], image: 'x.png' })];
   it('take a tag with the tags under it, and no other that begins like it', () => { expect(names(all, { limits: [{ kind: 'tag', value: '#body' }] })).toEqual(['B', 'A']); });
   it('add up, but a second image takes the place of the first', () => {
     const one = withLimit([{ kind: 'tag', value: '#body' }], { kind: 'image', value: 'x.png' }); expect(names(all, { limits: one })).toEqual([]);
     expect(withLimit(one, { kind: 'image', value: 'y.png' })).toEqual([{ kind: 'tag', value: '#body' }, { kind: 'image', value: 'y.png' }]);
+  });
+  it('tell two images with one name apart, and tags are compared with their accents', () => {
+    const [{ found }] = find([entry('A', { image: '1911/page.jpg', article: 'Day.md' }), entry('B', { image: '1912/page.jpg', article: 'Old/Day.md' }), entry('C', { image: 'other.jpg' })], {}); expect(limitsIn(found).map(({ name }) => name)).toEqual(['other', '1911/page.jpg', '1912/page.jpg', 'Day', 'Old/Day']);
+    expect(names([entry('A', { tags: ['#caf\u00e9'] }), entry('B', { tags: ['#cafe'] })], { limits: [{ kind: 'tag', value: '#cafe' }] })).toEqual(['B']);
   });
   it('are offered with what they leave, and not when they would leave everything', () => {
     const [{ found }] = find(all, {}); expect(limitsIn(found).map(({ limit, count }) => `${limit.value} ${count}`)).toEqual(['#body 2', '#body/hand 1', '#bodyguard 1', 'Scans/page 1.jpg 2', 'x.png 1', 'Day.md 1']);

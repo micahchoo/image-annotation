@@ -3,26 +3,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('obsidian', () => ({ setIcon() {} }));
 import type { Entry } from '../src/browse-list';
 import { RegionWall, type WallOptions, type WallState } from '../src/region-wall';
+import { obsidianElements } from './elements';
 
-interface Make { cls?: string; text?: string; value?: string; attr?: Record<string, string> }
-const make = (tag: string, { cls, text, value, attr = {} }: Make = {}) => { const el = document.createElement(tag); if (cls) el.className = cls; if (text !== undefined) el.textContent = text; if (value !== undefined) (el as HTMLOptionElement).value = value; for (const [name, says] of Object.entries(attr)) el.setAttribute(name, says); return el; };
-beforeEach(() => {
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance', 'requestAnimationFrame', 'cancelAnimationFrame'] }); vi.advanceTimersByTime(5000);
-  Object.assign(globalThis, { createEl: make, createDiv: (options: Make) => make('div', options) });
-  Object.assign(HTMLElement.prototype, {
-    createEl(this: HTMLElement, tag: string, options: Make) { const el = make(tag, options); this.append(el); return el; }, createDiv(this: HTMLElement, options: Make) { return this.createEl('div', options); }, createSpan(this: HTMLElement, options: Make) { return this.createEl('span', options); },
-    empty(this: HTMLElement) { this.replaceChildren(); }, addClass(this: HTMLElement, name: string) { this.classList.add(name); }, toggleClass(this: HTMLElement, name: string, on: boolean) { this.classList.toggle(name, on); }, setText(this: HTMLElement, text: string) { this.textContent = text; },
-    hide(this: HTMLElement) { this.style.display = 'none'; }, show(this: HTMLElement) { this.style.display = ''; }, toggle(this: HTMLElement, on: boolean) { this.style.display = on ? '' : 'none'; },
-  });
-});
+beforeEach(() => { vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance', 'requestAnimationFrame', 'cancelAnimationFrame'] }); vi.advanceTimersByTime(5000); obsidianElements(); });
 
-let host: HTMLElement, wall: RegionWall, entries: Entry[] | undefined, height: number, texts: Record<string, string>, options: { [K in 'open' | 'menu' | 'openGroup' | 'choose' | 'begin' | 'onState']: ReturnType<typeof vi.fn> }, want: ReturnType<typeof vi.fn>;
+let host: HTMLElement, wall: RegionWall, entries: Entry[] | undefined, height: number, texts: Record<string, string>, options: { [K in 'open' | 'menu' | 'compare' | 'openGroup' | 'choose' | 'begin' | 'onState']: ReturnType<typeof vi.fn> }, want: ReturnType<typeof vi.fn>;
 /** The higher the number, the newer. */
 const entry = (n: number, more: Partial<Entry> = {}): Entry => ({ notePath: `R/${n}.md`, id: `r-${String(n).padStart(5, '0')}`, title: `Region ${n}`, image: `scan-${n % 5}.jpg`, tags: [], geometry: { type: 'rect', x: 0.1, y: 0.1, width: 0.2, height: 0.2 }, ...more });
 const many = (count: number) => Array.from({ length: count }, (_, n) => entry(n));
 /** Four columns, lines of 100, a view of 400. */
 function show(state?: Partial<WallState>) {
-  options = { open: vi.fn(), menu: vi.fn(), openGroup: vi.fn(), choose: vi.fn(), begin: vi.fn(), onState: vi.fn() }; want = vi.fn();
+  options = { open: vi.fn(), menu: vi.fn(), compare: vi.fn(), openGroup: vi.fn(), choose: vi.fn(), begin: vi.fn(), onState: vi.fn() }; want = vi.fn();
   wall = new RegionWall(host, { ...options, entries: () => entries, noteAt: (path: string) => ({ mtime: 1, read: async () => texts[path] ?? '' }), crops: () => ({ at: () => undefined, want, end() {} }), isChanged: () => false, isPhone: false, measure: () => ({ columns: 4, row: 100, heading: 30, height }) } as unknown as WallOptions, state);
 }
 beforeEach(() => { host = document.createElement('div'); document.body.append(host); entries = many(2000); height = 400; texts = {}; });
@@ -68,6 +59,19 @@ describe('the keys', () => {
   it('find one stop for Tab', () => { show(); expect(cards().filter(({ tabIndex }) => tabIndex === 0).map(({ dataset }) => dataset.note)).toEqual(['R/1999.md']); });
   it('go on when the region that has the focus is deleted', async () => { show(); q('.ia-wall__search').focus(); key('ArrowDown'); entries = entries!.slice(0, -1); wall.refresh(); await tick(200); expect(document.activeElement).toBe(scroller()); key('ArrowRight'); expect(focused()).toBeDefined(); });
 });
+
+describe('the regions to compare', () => {
+  const picked = () => cards().filter((card) => card.getAttribute('aria-pressed') === 'true').map((card) => card.querySelector('.ia-wall__title')!.textContent), says = () => q('.ia-wall__picked').textContent, compare = () => q<HTMLButtonElement>('.ia-wall__picker .mod-cta');
+  it('are selected by a press, in the order of the presses, and a press opens nothing', () => {
+    show(); q('.ia-wall__select').click(); expect(compare().disabled).toBe(true); click(cards()[3]); click(cards()[1]); click(cards()[0]); click(cards()[1]); expect(says()).toBe('2 regions selected'); expect(cards()[3].querySelector('.ia-wall__badge')!.textContent).toBe('1');
+    compare().click(); expect(options.compare).toHaveBeenCalledWith(['R/1996.md', 'R/1999.md']); expect(options.open).not.toHaveBeenCalled(); expect(picked()).toEqual([]); click(cards()[1]); expect(options.open).toHaveBeenCalledOnce();
+  });
+  it('begin with Ctrl and a click, and end with Escape', () => { show(); cards()[2].dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1, ctrlKey: true })); expect(picked()).toEqual(['Region 1997']); cards()[2].focus(); key('Escape'); expect(picked()).toEqual([]); expect(q('.ia-wall__picker').style.display).toBe('none'); });
+  it('stay selected while a person searches, and Enter selects the first that is found', async () => { show(); q('.ia-wall__select').click(); click(cards()[0]); type('Region 77'); q('.ia-wall__search').focus(); key('Enter'); await tick(); expect(says()).toBe('2 regions selected'); expect(options.open).not.toHaveBeenCalled(); });
+  it('are twelve at most, and none that cannot be shown', () => { entries = [...many(20), entry(99, { fault: 'image', problem: 'x' })]; show(); q('.ia-wall__select').click(); click(cards()[0]); expect(says()).toContain('cannot be shown'); for (const card of cards().slice(1, 15)) click(card); expect(picked()).toHaveLength(12); expect(says()).toBe('12 regions can be compared at a time.'); });
+  it('follow a new name, and go when their note is deleted', async () => { show(); q('.ia-wall__select').click(); for (const card of cards().slice(0, 3)) click(card); wall.renamed('R/1999.md', 'R/New.md'); entries = [...entries!.slice(0, -2), entry(1999, { notePath: 'R/New.md', title: 'New' })]; wall.refresh(); await tick(200); expect(picked()).toEqual(['New', 'Region 1997']); expect(says()).toBe('2 regions selected'); });
+});
+it('keeps a filter on an image or a source note that is renamed', async () => { show({ limits: [{ kind: 'image', value: 'scan-1.jpg' }] }); expect(status()).toBe('400 of 2000 regions'); entries = entries!.map((one) => (one.image === 'scan-1.jpg' ? { ...one, image: 'New/first.jpg' } : one)); wall.renamed('scan-1.jpg', 'New/first.jpg'); await tick(200); expect(status()).toBe('400 of 2000 regions'); expect(q('.ia-wall__chip').textContent).toBe('first'); expect(wall.state.limits).toEqual([{ kind: 'image', value: 'New/first.jpg' }]); });
 
 describe('regions that cannot be shown', () => {
   beforeEach(() => { entries = [entry(1), entry(2, { fault: 'image', problem: 'The image “a.jpg” is not in the vault.', geometry: undefined })]; });

@@ -1,17 +1,24 @@
 import { App, ButtonComponent, type Editor, MarkdownRenderChild, MarkdownView, Menu, Modal, Notice, Platform, Plugin, TFile, type WorkspaceLeaf } from 'obsidian';
 import type { BrokenRegion, Draft, ImageRef, Region } from './types';
 import { INDEX_PATH, ROOT, RegionStore } from './store';
-import { appendEmbed, CROP_LANGUAGE, embedInsertion, linkTarget } from './region-note';
+import { appendEmbed, CROP_LANGUAGE, embedInsertion, linkTarget, titleOf } from './region-note';
 import { renderCrop, type CropHost } from './crop-block';
 import { articleImages, ImageCandidate, imageSize, isImage, prepareImage } from './media';
 import { scanMediaCleanup, trashUnusedMedia, type MediaCleanupOptions } from './media-cleanup';
 import { EDITOR_VIEW, ImageEditorView, type EditorState } from './editor-view';
 import { DEFAULT_SETTINGS, keepFoldersFresh, SettingsTab, type Settings } from './settings';
 import { ensureFolder } from './folders';
+import { changeNote, outsideSeen, saveOpen } from './open-notes';
 import { RegionHistory } from './history';
 import { BrokenWatch } from './broken-watch';
 import { REPAIR_VIEW, RepairView } from './repair-view';
 import { BROWSE_VIEW, BrowseView } from './browse-view';
+import { COMPARE_VIEW, CompareView } from './compare-view';
+import { shownIn, type Chosen } from './compare-list';
+import { DeviceCutter } from './region-cutter';
+import { RegionCrops, type ImageFiles } from './region-crops';
+import { RegionPicker } from './region-picker';
+import { vaultImages } from './vault-images';
 import { counted } from './repairs';
 import { answersIn, Pictures, type Answers, type PictureChange } from './pictures';
 import { DeviceShelf } from './picture-shelf';
@@ -56,6 +63,7 @@ export default class ImageAnnotationPlugin extends Plugin implements CropHost {
  private modals=new Set<Modal>();
  private imageMenus=new WeakMap<Menu,ImageCandidate>();
  private sizes=new Map<string,Promise<{width:number;height:number}>>();
+ readonly images:ImageFiles=vaultImages(this.app,path=>this.imageSize(this.resourceUrl(path)));
  private indexTimer:number|undefined;
  private index?:{text:string;answers:Answers;isOld:boolean};
  async onload(){
@@ -71,21 +79,24 @@ export default class ImageAnnotationPlugin extends Plugin implements CropHost {
   this.watch=new BrokenWatch(this.app,this.store,fresh=>this.tellBroken(fresh),unseen=>this.showSigns({broken:unseen}));
   this.registerView(REPAIR_VIEW,leaf=>new RepairView(leaf,this));
   this.registerView(BROWSE_VIEW,leaf=>new BrowseView(leaf,this));
+  this.registerView(COMPARE_VIEW,leaf=>new CompareView(leaf,this));
   this.addCommand({id:'repair-regions',name:'Repair image regions',callback:()=>this.openRepair()});
   const settingsTab=new SettingsTab(this.app,this);this.addSettingTab(settingsTab);
   keepFoldersFresh(this.app,settingsTab,ref=>this.registerEvent(ref));
   this.registerView(EDITOR_VIEW,leaf=>new ImageEditorView(leaf,this));
   this.registerEvent(this.app.workspace.on('active-leaf-change',leaf=>{if(leaf?.view instanceof MarkdownView){this.recentNotes=[leaf,...this.recentNotes.filter(other=>other!==leaf)].slice(0,20);this.detailsChanged();}}));
   this.addCommand({id:'annotate-image',name:'Annotate an image',callback:()=>this.chooseImage()});
-  this.addCommand({id:'browse-regions',name:'Browse image regions',callback:()=>this.browse()});
+  this.addCommand({id:'browse-regions',name:'Browse image regions',callback:()=>this.run(()=>this.browse())});
   this.addCommand({id:'insert-region',name:'Insert image region',editorCallback:(editor,view)=>{
    const regions=this.store.allRegions();if(!regions.length){new Notice('There are no regions yet. Annotate an image first.');return;}
-   new Picker(this.app,regions,r=>`${r.title} · ${nameOf(r.source.articlePath??r.source.path)}`,r=>this.placeEmbed(editor,this.embedText(r,view.file?.path)),'Choose a region to insert').open();
+   this.chooseRegion('Choose a region to insert',[],r=>this.placeEmbed(editor,this.embedText(r,view.file?.path)));
   }});
+  this.addCommand({id:'compare-regions',name:'Compare image regions',callback:()=>this.run(()=>this.compareHere())});
   this.addCommand({id:'clean-unused-snapshots',name:'Clean up unused image snapshots',callback:()=>this.run(()=>this.reviewUnusedMedia())});
   this.addRibbonIcon('scan','Annotate an image',()=>this.chooseImage());
   this.registerEvent(this.app.workspace.on('file-menu',(menu,file)=>{
    if(file instanceof TFile&&isImage(file.path))this.addImageMenuItem(menu,{value:file.path,label:file.basename});
+   if(file instanceof TFile&&file.extension==='md'&&this.isReady&&shownIn(this.app,this.store,file).length>1)menu.addItem(item=>item.setTitle('Compare its image regions').setIcon('columns-2').onClick(()=>this.run(()=>this.compare({regions:[],note:file.path}))));
   }));
   this.registerDomEvent(this.app.workspace.containerEl.ownerDocument,'contextmenu',(event:MouseEvent)=>{
    const element=event.target;
@@ -233,8 +244,8 @@ export default class ImageAnnotationPlugin extends Plugin implements CropHost {
   for(const editor of this.editors())editor.refresh();
   this.redrawList();
  }
- /** The list of regions to repair, and the wall of all regions. */
- private redrawList(){for(const type of [REPAIR_VIEW,BROWSE_VIEW])for(const {view} of this.app.workspace.getLeavesOfType(type))if(view instanceof RepairView||view instanceof BrowseView)view.refresh();}
+ /** The list of regions to repair, the wall of all regions, and the comparisons. */
+ private redrawList(){for(const type of [REPAIR_VIEW,BROWSE_VIEW,COMPARE_VIEW])for(const {view} of this.app.workspace.getLeavesOfType(type))if(view instanceof RepairView||view instanceof BrowseView||view instanceof CompareView)view.refresh();}
  private tellDropped(gone:ReadonlyArray<{path:string;draft:Draft}>){
   const what=gone.map(({path,draft:{name,rename}})=>`${name??rename?.name?`“${name??rename?.name}” on `:''}“${nameOf(path)}”`).join(', ');
   new Notice(`This device keeps the last 100 things that you began and did not save. The oldest ended now: ${what}.`,10000);
@@ -310,8 +321,9 @@ export default class ImageAnnotationPlugin extends Plugin implements CropHost {
   if(!view?.file)throw new Error('Open the note you want to insert into, then try again.');
   const file=view.file,embed=this.embedText(region,file.path);
   if(view.getMode()==='preview'){await this.addAtEnd(region,file);return;}
+  await outsideSeen(this.app,file);
   const count=(text:string)=>text.split(embed).length,before=count(view.editor.getValue());
-  this.placeEmbed(view.editor,embed);await view.save();
+  this.placeEmbed(view.editor,embed);await saveOpen(this.app,file);
   if(count(await this.app.vault.read(file))<=before)throw new Error(`“${region.title}” is not in ${file.basename} yet, because Obsidian did not save the note.`);
   new Notice(`Inserted “${region.title}” into ${file.basename}.`);
  }
@@ -320,8 +332,9 @@ export default class ImageAnnotationPlugin extends Plugin implements CropHost {
   const notes=this.app.vault.getMarkdownFiles().filter(file=>file.path!==region.notePath).sort((a,b)=>b.stat.mtime-a.stat.mtime);
   new Picker(this.app,notes,file=>file.path.replace(/\.md$/,''),file=>this.run(()=>this.addAtEnd(this.store.current(region)??region,file)),`Add “${region.title}” to the end of…`).open();
  }
- private async addAtEnd(region:Region,file:TFile){
-  await this.app.vault.process(file,text=>appendEmbed(text,this.embedText(region,file.path)));
+ /** Adds the embed of a region at the end of a note. */
+ async addAtEnd(region:Region,file:TFile){
+  await changeNote(this.app,file,text=>appendEmbed(text,this.embedText(region,file.path)));
   new Notice(`Added “${region.title}” to the end of ${file.basename}.`);
  }
  /** Writes an embed on its own line at the cursor, and leaves the cursor after it. */
@@ -332,9 +345,9 @@ export default class ImageAnnotationPlugin extends Plugin implements CropHost {
   editor.setCursor({line:cursor.line+lines.length-1,ch:(lines.length>1?0:at.ch)+lines[lines.length-1].length});
  }
  /** A region as writing embeds it: `![[Eyes]]`, as short as the link can be from `from`. */
- embedText(region:Region,from=''){
-  const file=this.app.vault.getAbstractFileByPath(region.notePath);
-  return `![[${file instanceof TFile?this.app.metadataCache.fileToLinktext(file,from,true):region.title}]]`;
+ embedText({notePath}:Pick<Region,'notePath'>,from=''){
+  const file=this.app.vault.getAbstractFileByPath(notePath);
+  return `![[${file instanceof TFile?this.app.metadataCache.fileToLinktext(file,from,true):titleOf(notePath)}]]`;
  }
  /** The notes that embed or link a region note, itself excluded. */
  linkingNotes(notePath:string){return Object.entries(this.app.metadataCache.resolvedLinks).filter(([from,links])=>from!==notePath&&links[notePath]).map(([from])=>from).sort();}
@@ -363,14 +376,34 @@ export default class ImageAnnotationPlugin extends Plugin implements CropHost {
   if(!images.length){new Notice('Open a note containing images, or add an image to your vault.');return;}
   new Picker(this.app,images,i=>`${i.articlePath?'This note · ':''}${i.label}`,i=>this.run(()=>this.openImage(i)),'Choose an image to annotate').open();
  });}
- /** Opens the wall of all regions, or brings its tab forward as it was left. */
- browse(){this.run(async()=>{
+ /** Lets the owner choose a region by its crop. `without` are the ids of regions that are no choice. The newest is the first, as on the wall. */
+ chooseRegion(placeholder:string,without:string[],choose:(region:Region)=>void){
+  const regions=this.store.allRegions().filter(({id})=>!without.includes(id)).reverse();
+  if(!regions.length){new Notice('There is no other region.');return;}
+  new RegionPicker(this.app,regions,ready=>new RegionCrops(this.images,new DeviceCutter(),()=>[],ready),choose,placeholder).open();
+ }
+ /** Shows regions beside each other in a new tab. The comparison of a note that is open already comes forward, also when Obsidian has not loaded its tab since the start. */
+ async compare(chosen:Chosen){
+  const {workspace}=this.app,open=chosen.note===undefined?undefined:workspace.getLeavesOfType(COMPARE_VIEW).find(leaf=>leaf.getViewState().state?.note===chosen.note),leaf=open??workspace.getLeaf('tab');
+  if(!open)await leaf.setViewState({type:COMPARE_VIEW,state:{...chosen},active:true});
+  await workspace.revealLeaf(leaf);workspace.setActiveLeaf(leaf,{focus:true});
+ }
+ /** Compares a region with another one that the owner chooses. */
+ compareWith(region:Region){this.chooseRegion(`Compare “${region.title}” with…`,[region.id],other=>this.run(()=>this.compare({regions:[region,other].map(({id,notePath:note})=>({id,note}))})));}
+ /** The regions that the note in front shows. When it shows fewer than two, the owner selects them on the wall. */
+ private async compareHere(){
+  const note=this.app.workspace.getActiveFile(),isNote=this.app.workspace.getActiveViewOfType(MarkdownView)?.file===note;
+  if(note&&isNote&&this.isReady&&shownIn(this.app,this.store,note).length>1){await this.compare({regions:[],note:note.path});return;}
+  await this.browse(true);
+ }
+ /** Opens the wall of all regions, or brings its tab forward as it was left. `isPicking`: to select the regions of a comparison. */
+ private async browse(isPicking=false){
   if(this.isReady&&!this.store.allRegions().length&&!this.store.brokenRegions().length){this.chooseImage();return;}
   const open=this.app.workspace.getLeavesOfType(BROWSE_VIEW)[0],leaf=open??this.app.workspace.getLeaf('tab');
   if(!open)await leaf.setViewState({type:BROWSE_VIEW,active:true});
   await this.app.workspace.revealLeaf(leaf);this.app.workspace.setActiveLeaf(leaf);
-  if(leaf.view instanceof BrowseView)leaf.view.begin();
- });}
+  if(leaf.view instanceof BrowseView)leaf.view.begin(isPicking);
+ }
  private async cleanupProgress<T>(action:(options:MediaCleanupOptions)=>Promise<T>):Promise<T>{
   const modal=new CleanupProgressModal(this);this.track(modal);
   try{return await action({signal:modal.controller.signal,onProgress:(done,total)=>modal.progress(done,total)});}

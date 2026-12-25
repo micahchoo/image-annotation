@@ -1,6 +1,6 @@
 import { getAllTags, ItemView, Menu, Notice, Platform, Scope, type App, type ViewStateResult, type WorkspaceLeaf } from 'obsidian';
 import type ImageAnnotationPlugin from './main';
-import { wordFor, type Entry, type Limit } from './browse-list';
+import { followed, wordFor, type Choice, type Entry, type Limit } from './browse-list';
 import { onePress, once } from './one-press';
 import { OnePressPicker } from './one-press-picker';
 import { DeviceCutter } from './region-cutter';
@@ -10,15 +10,12 @@ import { RegionWall, type WallState } from './region-wall';
 import { isFile } from './store';
 
 export const BROWSE_VIEW = 'image-annotation-regions';
-/** Pixels of an image that a phone opens for a crop. 200 MB, as in the editor. */
-const PHONE_PIXELS = 50e6;
 
-type Choice = { limit: Limit; count: number };
 const KINDS = { image: 'Image: ', note: 'Note: ', tag: '' };
 class LimitPicker extends OnePressPicker<Choice> {
   constructor(app: App, private readonly choices: Choice[], private readonly choose: (limit: Limit) => void) { super(app); this.setPlaceholder('Show only one tag, image or source note'); }
   getItems() { return this.choices; }
-  getItemText({ limit, count }: Choice) { return `${KINDS[limit.kind]}${wordFor(limit)} (${count})`; }
+  getItemText({ limit, count, name }: Choice) { return `${KINDS[limit.kind]}${name} (${count})`; }
   onChooseItem({ limit }: Choice) { this.choose(limit); }
 }
 
@@ -28,6 +25,7 @@ export class BrowseView extends ItemView {
 
   constructor(leaf: WorkspaceLeaf, private readonly plugin: ImageAnnotationPlugin) {
     super(leaf); onePress(this.contentEl);
+    this.registerEvent(this.app.vault.on('rename', (file, oldPath) => { this.wall?.renamed(oldPath, file.path); if (!this.wall && this.given?.limits) this.given = { ...this.given, limits: followed(this.given.limits, oldPath, file.path) }; }));
     this.scope = new Scope(this.app.scope);
     this.scope.register(['Mod'], 'f', () => { this.wall?.search(); return false; });
   }
@@ -41,24 +39,19 @@ export class BrowseView extends ItemView {
   override onResize() { this.wall?.resized(); }
   refresh() { this.wall?.refresh(); }
   /** The owner ran the command: on a computer a name can be typed at once, as in the list that was here before. */
-  begin() { if (Platform.isPhone) this.wall?.focus(); else this.wall?.search(); }
+  begin(isPicking = false) { if (isPicking) this.wall?.pick(); if (Platform.isPhone) this.wall?.focus(); else this.wall?.search(); }
 
   async onOpen() {
     const { app, plugin } = this, { store } = plugin, file = (path: string) => { const found = app.vault.getAbstractFileByPath(path); return isFile(found) ? found : undefined; };
     this.wall = new RegionWall(this.contentEl, {
       entries: () => (plugin.isReady ? this.entries() : undefined),
       noteAt: (path) => { const note = file(path); return note && { mtime: note.stat.mtime, read: async () => excerpt(await app.vault.cachedRead(note), Infinity) }; },
-      crops: (rest, ready) => new RegionCrops({
-        stamp: (path) => { const image = file(path); return image && `${image.stat.mtime} ${image.stat.size}`; },
-        bytes: (path) => file(path)?.stat.size ?? 0,
-        read: async (path) => new Blob([await app.vault.readBinary(file(path)!)]),
-        points: async (path) => { const { width, height } = await plugin.imageSize(plugin.resourceUrl(path)); return width * height; },
-        most: Platform.isMobile ? PHONE_PIXELS : Infinity,
-      }, new DeviceCutter(), rest, ready),
+      crops: (rest, ready) => new RegionCrops(plugin.images, new DeviceCutter(), rest, ready),
       open: (entry) => { if (entry.fault) plugin.openRepair(entry.notePath); else plugin.openRegion(entry.id); },
-      menu: (entry, event, limit) => this.showMenu(entry, event, limit),
+      menu: (entry, event, limit, pick) => this.showMenu(entry, event, limit, pick),
       openGroup: ({ kind, of }) => plugin.run(async () => { if (kind === 'image') await plugin.showEditor({ path: of! }); else await app.workspace.openLinkText(of!, '', 'tab'); }),
       choose: (limits, chosen) => { if (limits.length) new LimitPicker(app, limits, chosen).open(); else new Notice('These regions have the same tags, image and source note, so there is nothing to choose.'); },
+      compare: (paths) => plugin.run(() => plugin.compare({ regions: paths.flatMap((path) => { const region = store.regionAt(path); return region ? [{ id: region.id, note: path }] : []; }) })),
       isChanged: (path) => !!plugin.pictureWord(path),
       begin: () => plugin.chooseImage(),
       onState: () => { void app.workspace.requestSaveLayout(); },
@@ -78,13 +71,14 @@ export class BrowseView extends ItemView {
     ];
   }
 
-  private showMenu(entry: Entry, event: MouseEvent, limit: (to: Limit) => void) {
+  private showMenu(entry: Entry, event: MouseEvent, limit: (to: Limit) => void, pick: () => void) {
     const { plugin, app } = this, { notePath, id, image, article, tags, fault } = entry, menu = new Menu(), region = fault ? undefined : plugin.store.getRegion(id), target = plugin.insertTarget();
     const add = (title: string, icon: string, act: () => void) => menu.addItem((item) => item.setTitle(title).setIcon(icon).onClick((press) => once(press, act)));
     if (fault) add('Repair…', 'wrench', () => plugin.openRepair(notePath)); else add('Open in editor', 'scan', () => plugin.openRegion(id));
     if (fault !== 'hidden') add('Open note', 'file-text', () => plugin.run(() => app.workspace.openLinkText(notePath, '', 'tab')));
     if (!fault && plugin.pictureWord(notePath)) add('Look at the changed picture…', 'image', () => plugin.openRepair(notePath));
     if (region) {
+      add('Select to compare', 'columns-2', pick);
       if (target) add(`Insert in ${target}`, 'text-cursor-input', () => plugin.run(() => plugin.insertRegion(plugin.store.current(region) ?? region)));
       add('Insert in…', 'file-input', () => plugin.insertRegionElsewhere(region));
     }

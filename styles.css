@@ -241,6 +241,12 @@
 @media (max-height: 500px) { .is-phone .ia-repair__bar { position: static; } .is-phone .ia-repair__card { scroll-margin-top: 8px; } }
 .is-phone .ia-repair__summary { flex-basis: 100%; }
 
+/* A list of regions to choose from, each with its crop. */
+.ia-picker .ia-picker__row { display: flex; align-items: center; gap: 12px; }
+.ia-picker__crop { flex: none; width: 72px; height: 48px; display: flex; align-items: center; justify-content: center; overflow: hidden; border-radius: var(--radius-s); background: var(--background-secondary); }
+.ia-picker__crop img { width: 100%; height: 100%; object-fit: contain; border-radius: 0; }
+.ia-picker__row > :last-child { min-width: 0; overflow-wrap: anywhere; }
+
 /* The wall of all regions. */
 .workspace-leaf-content .ia-wall { display: flex; flex-direction: column; gap: 8px; padding: var(--size-4-3) 0 0; overflow: hidden; }
 .ia-wall [hidden] { display: none; }
@@ -293,4 +299,55 @@
 .is-phone .ia-wall__crop { height: 96px; }
 .is-phone .ia-wall__scroller { padding-bottom: calc(var(--view-bottom-spacing, 0px) + var(--size-4-4)); }
 @media (max-height: 500px) { .is-phone .ia-wall__search { flex: 1 1 160px; } }
+/* Regions are selected to compare them. The bar is under the wall, near a thumb, and moves nothing on it. */
+.ia-wall .ia-wall__select.is-active { background: var(--interactive-accent); color: var(--text-on-accent); }
+.ia-wall__picker { display: flex; align-items: center; gap: 8px; padding: 8px var(--size-4-4); border-top: 1px solid var(--background-modifier-border); }
+.ia-wall__picked { flex: 1; min-width: 0; font-size: var(--font-ui-small); }
+.ia-wall__card { position: relative; }
+.ia-wall .ia-wall__card.is-picked { box-shadow: 0 0 0 2px var(--interactive-accent); }
+.ia-wall__badge { position: absolute; top: 8px; inset-inline-end: 8px; min-width: 22px; height: 22px; padding-inline: 6px; border-radius: 11px; background: var(--interactive-accent); color: var(--text-on-accent); font-size: var(--font-ui-smaller); line-height: 22px; text-align: center; font-variant-numeric: tabular-nums; }
+.is-mobile .ia-wall :is(.ia-wall__select, .ia-wall__picker button) { min-height: 44px; }
+.is-phone .ia-wall__picker { padding: 8px var(--size-4-2) calc(var(--view-bottom-spacing, 0px) + 8px); }
+.is-phone .is-picking .ia-wall__scroller { padding-bottom: var(--size-4-2); }
+
+/* Regions beside each other. */
+.workspace-leaf-content .ia-compare { display: flex; flex-direction: column; gap: 4px; padding: var(--size-4-3) 0 0; overflow: hidden; }
+.ia-compare__bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding-inline: var(--size-4-4); }
+.ia-compare__modes { display: flex; gap: 2px; padding: 2px; border-radius: var(--radius-m); background: var(--background-secondary); }
+.ia-compare .ia-compare__modes button { background: none; box-shadow: none; }
+.ia-compare .ia-compare__modes button.is-active, .ia-compare__bar .clickable-icon.is-active { background: var(--interactive-accent); color: var(--text-on-accent); }
+.ia-compare__space { flex: 1; }
+.ia-compare__more { display: flex; gap: 8px; }
+/* Of one height: its words change, and must not move the images. */
+.ia-compare__status { padding-inline: var(--size-4-4); height: 1.5em; line-height: 1.5; font-size: var(--font-ui-small); color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ia-compare__grid { --ia-least-width: 200px; --ia-least-height: 140px; flex: 1; min-height: 0; overflow: hidden auto; display: grid; grid-template-columns: repeat(var(--ia-columns, 1), minmax(0, 1fr)); align-content: start; gap: 12px; padding: 4px var(--size-4-4) var(--size-4-3); }
+.ia-compare__place { min-width: 0; }
+.ia-compare__image { position: relative; height: var(--ia-height, 200px); overflow: hidden; border-radius: var(--radius-s); background: var(--background-secondary); cursor: grab; touch-action: none; -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; }
+.ia-compare__grid.is-moving .ia-compare__image { cursor: grabbing; }
+.ia-compare__image:focus { outline: none; }
+.ia-compare__image:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: -2px; }
+.ia-compare__image canvas { display: block; width: 100%; height: 100%; }
+.ia-compare__why { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 8px; text-align: center; font-size: var(--font-ui-small); color: var(--text-muted); overflow: auto; overflow-wrap: anywhere; }
+.ia-compare__why p { margin: 0; }
+.ia-compare__words { height: 104px; display: flex; flex-direction: column; font-size: var(--font-ui-small); }
+.ia-compare__line { display: flex; align-items: center; gap: 8px; min-height: 28px; }
+.ia-compare .ia-compare__title { flex: 1; display: block; min-width: 0; height: auto; padding: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: start; background: none; box-shadow: none; font-weight: var(--font-semibold); cursor: pointer; }
+.ia-compare .ia-compare__title:hover { text-decoration: underline; }
+.ia-compare__level { font-size: var(--font-ui-smaller); color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.ia-compare__from { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--font-ui-smaller); color: var(--text-muted); }
+.ia-compare__text { flex: 1; min-height: 0; overflow: auto; line-height: 1.35; overflow-wrap: anywhere; }
+.ia-compare__text.is-empty { color: var(--text-faint); }
+.ia-compare__nothing { padding: var(--size-4-8) var(--size-4-4); text-align: center; color: var(--text-muted); }
+.ia-compare button:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: -1px; }
+.is-mobile .ia-compare :is(.ia-compare__bar button, .ia-compare__title, .ia-compare__line .clickable-icon, .ia-compare__why button) { min-height: 44px; min-width: 44px; }
+/* The status bar of Obsidian lies over the end of the last line. */
+body:not(.is-mobile) .ia-compare__grid { padding-bottom: var(--size-4-8); }
+/* Two images must be in view together on a phone, so there is less room for words. */
+.is-phone .ia-compare__bar { gap: 4px; padding-inline: var(--size-4-2); }
+.is-phone .ia-compare__status { padding-inline: var(--size-4-2); height: 2.6em; line-height: 1.3; white-space: normal; font-size: var(--font-ui-smaller); }
+.is-phone .ia-compare__grid { --ia-least-width: 150px; --ia-least-height: 110px; gap: 4px 8px; padding: 4px var(--size-4-2) calc(var(--view-bottom-spacing, 0px) + 4px); }
+.is-phone .ia-compare__words { height: 84px; }
+.is-phone .ia-compare__from { display: none; }
+@media (max-height: 500px) { .is-phone .ia-compare__words { height: 44px; } .is-phone .ia-compare__text { display: none; } .is-phone .ia-compare__status { height: 1.3em; white-space: nowrap; } }
+@media (forced-colors: active) { .ia-compare .ia-compare__modes button.is-active, .ia-compare__bar .clickable-icon.is-active, .ia-wall .ia-wall__select.is-active { outline: 2px solid Highlight; } }
 @media (forced-colors: active) { .ia-wall__card.is-broken .ia-wall__none { color: CanvasText; } }

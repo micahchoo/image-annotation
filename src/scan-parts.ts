@@ -19,19 +19,21 @@ export interface Cut { x: number; y: number; width: number; height: number; leve
 /** Opens an image file, beside the page. */
 export interface Opener { open(cut: Cut): Promise<ImageBitmap>; close(): void }
 
-const steps = (value: number) => Math.min(1, 2 ** Math.ceil(Math.log2(value) - 1e-9));
+/** How much is drawn at once. `least` and `most` are pixels of a part, `times` how many views it holds, `room` how far beyond the view it must reach, `top` the finest level. */
+export interface Amount { least: number; most: number; times: number; room: number; top: number }
+const EDITOR: Amount = { least: PART, most: MOST, times: 4, room: 0.25, top: 1 };
 
 /**
  * The part to draw for a view, or undefined when `have` is enough. `scale` is pixels of the screen for one of the image,
  * `coarse` what the coarse copy has. The part is centred on the view and shifted, not cut, at the edges of the image.
  */
-export function cutFor(view: Box, size: Size, scale: number, coarse: number, have?: Cut): Cut | undefined {
+export function cutFor(view: Box, size: Size, scale: number, coarse: number, have?: Cut, { least, most, times: views, room, top }: Amount = EDITOR): Cut | undefined {
   if (!(scale > coarse)) return undefined;
-  const level = steps(scale), seen = { x: view.x * size.width, y: view.y * size.height, width: Math.max(1, view.width * size.width), height: Math.max(1, view.height * size.height) };
-  const reach = (part: Cut, room: number) => part.level >= level && part.x <= Math.max(0, seen.x - room * seen.width) && part.y <= Math.max(0, seen.y - room * seen.height)
+  const level = Math.min(top, 2 ** Math.ceil(Math.log2(scale) - 1e-9)), seen = { x: view.x * size.width, y: view.y * size.height, width: Math.max(1, view.width * size.width), height: Math.max(1, view.height * size.height) };
+  const reach = (part: Cut) => part.level >= level && part.x <= Math.max(0, seen.x - room * seen.width) && part.y <= Math.max(0, seen.y - room * seen.height)
     && part.x + part.width >= Math.min(size.width, seen.x + seen.width * (1 + room)) && part.y + part.height >= Math.min(size.height, seen.y + seen.height * (1 + room));
-  if (have && reach(have, 0.25)) return undefined;
-  const points = Math.max(PART, Math.min(MOST, seen.width * seen.height * level ** 2 * 4)) / level ** 2;
+  if (have && reach(have)) return undefined;
+  const points = Math.max(least, Math.min(most, seen.width * seen.height * level ** 2 * views)) / level ** 2;
   // As many views in each direction. A direction that the image fills gives its rest to the other one.
   const times = Math.sqrt(points / (seen.width * seen.height));
   let width = Math.min(size.width, seen.width * times), height = Math.min(size.height, points / width);

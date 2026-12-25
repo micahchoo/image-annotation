@@ -8,6 +8,9 @@ vi.mock('obsidian', () => ({
 import { TFile } from 'obsidian';
 import { scanMediaCleanup, trashUnusedMedia } from '../src/media-cleanup';
 
+// The scan rests after 8 ms of work, with the timer of the window. On a slow computer that happens here too.
+vi.stubGlobal('window', globalThis);
+
 function file(path: string, text = '', size = 3): TFile {
   const result = Object.assign(new TFile(), {
     path, name: path.split('/').pop(), extension: path.split('.').pop(),
