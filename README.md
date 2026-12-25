@@ -13,10 +13,10 @@ Mark part of an image. The part becomes a note you can write in and embed anywhe
 - Zoom into a large scan until each pixel is a square, and see where you are in the whole image.
 - Find a region by what it looks like, among thousands of crops.
 - Compare regions of different images side by side, at the same size or the same scale.
+- Make a numbered picture: the image with a number on each region, and a legend, for a person who does not have your vault.
 - Rename, reshape, or delete a region, and undo it. When you rename a region, links to it follow.
 
-Images can come from your vault, or from web images in a note.
-The original image stays unchanged.
+Images can come from your vault, or from web images in a note. The original image stays unchanged.
 
 ## Annotate your first image
 
@@ -28,11 +28,9 @@ The original image stays unchanged.
 5. Write about the region.
 
 To use the region in your writing, select **Insert in <note>** in the region list.
-The embed goes into the note you last wrote in. To choose another note, select **Insert in…**;
-the embed goes at its end. You can also drag the region into a note, or type `![[` and the region's name.
+The embed goes into the note you last wrote in. To choose another note, select **Insert in…**; the embed goes at its end. You can also drag the region into a note, or type `![[` and the region's name.
 
-For an irregular outline, press P or select the polygon tool.
-Click points around the detail. To finish, click the first point, double-click, or press Enter.
+For an irregular outline, press P or select the polygon tool. Click points around the detail. To finish, click the first point, double-click, or press Enter.
 
 ## Look closely at a large image
 
@@ -49,8 +47,7 @@ Press Z to see the selected region close up. The [guide](docs/guide.md#look-clos
 2. Look for the crop. If you know a word from the name, the text, the image name or a tag, type it.
 3. Select the crop. The editor shows the region close up.
 
-Right-click a crop to open its note, to insert the region in a note, or to see only the regions of the same image. On a phone, press and hold it.
-The [guide](docs/guide.md#find-a-region-again) tells you how to group and filter the regions.
+Right-click a crop to open its note, to insert the region in a note, or to see only the regions of the same image. On a phone, press and hold it. The [guide](docs/guide.md#find-a-region-again) tells you how to group and filter the regions.
 
 ## Compare regions side by side
 
@@ -60,6 +57,14 @@ The [guide](docs/guide.md#find-a-region-again) tells you how to group and filter
 4. Select **Keep in a note** to get a note that embeds these regions, and write in it what you see.
 
 If a note already embeds two or more regions, open that note and run the same command. The [guide](docs/guide.md#compare-regions-side-by-side) tells you more.
+
+## Give an annotated image to another person
+
+1. Run **Image Annotation: Make a numbered picture** on an open image, or select the button with a numbered list above the region list.
+2. Look at the picture. Each region has a number, and the legend shows its name and the start of your text.
+3. Clear the box of a region that you do not want to show. Then select **Save picture**.
+
+You get a new image file beside the original. The plugin does not send it. The [guide](docs/guide.md#make-a-numbered-picture) tells you more.
 
 ## Use the keyboard
 
@@ -81,8 +86,7 @@ If you close the tab before a shape has a name, the shape comes back when you an
 3. Type a name at the top of the editor and select **Save**, or select **Discard**.
 
 For a polygon, tap to place points, then tap the first point or select **Finish**.
-To change a region, tap it, then drag it or a handle. Press and hold it for its menu.
-A pen draws as a finger does.
+To change a region, tap it, then drag it or a handle. Press and hold it for its menu. A pen draws as a finger does.
 
 ## Change a region
 
@@ -130,7 +134,6 @@ If the plugin does not know the source note, `source` stays empty for you to fil
 ## Your annotations stay in your vault
 
 Regions are ordinary notes. Without the plugin, a region note still shows its properties and your text.
-
 When you annotate a web image, the plugin saves a local copy from its source website.
 It does not upload your notes. There are no accounts, analytics, or paid services.
 

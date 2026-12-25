@@ -31,6 +31,19 @@ export function namesOf(paths: string[]): string[] {
   const names = paths.map((path) => plain(nameOf(path)));
   return paths.map((path, at) => (names.indexOf(names[at]) === names.lastIndexOf(names[at]) ? nameOf(path) : path.replace(/\.md$/, '')));
 }
+/** The shortest end of each path that tells a file from the others with its name: “1201/page” and “1208/page”. For a place that has no room for a path. */
+export function shortNamesOf(paths: Iterable<string>): Map<string, string> {
+  const alike = new Map<string, string[]>(), names = new Map<string, string>();
+  for (const path of new Set(paths)) { const key = plain(nameOf(path)), held = alike.get(key); if (held) held.push(path); else alike.set(key, [path]); }
+  const endOf = (path: string, parts: number) => path.replace(/\.[^./]+$/, '').split('/').slice(-parts).join('/');
+  for (const group of alike.values()) for (const path of group) {
+    let parts = 1; const most = path.split('/').length, isAlone = () => group.every((other) => other === path || plain(endOf(other, parts)) !== plain(endOf(path, parts)));
+    while (parts < most && !isAlone()) parts++;
+    // Only the ending is another one, or nothing but the case.
+    names.set(path, isAlone() ? endOf(path, parts) : path);
+  }
+  return names;
+}
 const natural = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 const isUnder = (tag: string, top: string) => plain(tag) === plain(top) || plain(tag).startsWith(`${plain(top)}/`);
 /** By the time in its region_id, as the store sorts them. */

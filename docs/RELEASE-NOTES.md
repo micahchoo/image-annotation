@@ -1,3 +1,29 @@
+# 0.11.0
+
+Give an annotated image to a person who does not have your vault. Tested on the desktop and in phone emulation, on Obsidian 1.16.2. Not tested on a phone or with a real screen reader.
+
+- **Make a numbered picture** is a new command. It makes one image file: your image with a number on each region, and a legend with the name and the text of each. Before, you could give away the image without the regions, or your notes without the places.
+- You see the picture before it is saved. You choose the title, how much text it shows, the order of the numbers, and which regions are in it.
+- If a region is very small, its number is beside it, and the legend shows the region large.
+- **Copy picture** and **Copy text** put the picture or the legend on the clipboard.
+- Comments in your notes stay out of the legend. If the plugin cannot be sure what is hidden in a note, it leaves out all text of that region, and the window marks the region. The original image does not change, and nothing is sent.
+- **Browse image regions** and **Insert image region** show the folder of images that have the same name.
+- Fixed: a new, renamed or repaired region could get the name of a note in another folder. Links to that note could then open the region. The region now gets a number after its name.
+- Fixed: if you changed to another note in the moment of an insert, during a sync, the embed could go into the wrong note, or into none. It now goes to the end of the note that you chose. In our test this was 15 of 48 inserts, and is now 0.
+- Fixed: if you split the editor while a finger held a region, and then lifted the finger without a movement, the region looked moved and was not saved.
+- Fixed: an insert at the end of a note took away empty lines and spaces there.
+
+Limits:
+
+- A numbered picture does not follow later changes of your regions. Make a new one.
+- A long text is cut if all of it does not fit in one picture. With very many regions, only the names are there. The window says so. One picture can have 400 regions at most.
+- On a phone, an image with more than 50 million pixels cannot be opened for a numbered picture, and **Copy picture** is not there.
+- Embeds, images and code blocks with a language are not in the legend.
+- If the disk is full while a picture is saved, a part of the file can stay.
+- If the tab of the editor is narrower than about 300 pixels, the list leaves almost no room for the image.
+
+Region notes keep their format.
+
 # 0.10.0
 
 Compare regions side by side. Tested on the desktop and in phone emulation, on Obsidian 1.16.2. Not tested on a phone or with a real screen reader.

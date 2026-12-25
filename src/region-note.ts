@@ -158,10 +158,11 @@ export function freeName(title: string, taken: (name: string) => boolean): strin
   for (let n = 1; ; n++) if (!taken(`${base} ${n}`)) return `${base} ${n}`;
 }
 
+/** What the owner wrote in a region note, without its properties and the crop block. */
+export const bodyOf = (text: string): string => text.slice(headOf(text)?.length ?? 0).replace(new RegExp(`\`\`\`${CROP_LANGUAGE}\\r?\\n\`\`\``), '');
 /** The start of what the owner wrote in a region note: no properties, no crop block, one line, cut at a word. */
 export function excerpt(text: string, length = 160): string {
-  const body = text.slice(headOf(text)?.length ?? 0).replace(new RegExp(`\`\`\`${CROP_LANGUAGE}\\r?\\n\`\`\``), '');
-  const line = body.replace(/\s+/g, ' ').trim();
+  const line = bodyOf(text).replace(/\s+/g, ' ').trim();
   if (line.length <= length) return line;
   const cut = line.slice(0, length - 1);
   return `${cut.slice(0, cut.lastIndexOf(' ') > 0 ? cut.lastIndexOf(' ') : cut.length)}…`;
@@ -172,8 +173,10 @@ export function embedInsertion(line: string, ch: number, embed: string): { ch: n
   return line.trim() ? { ch: line.length, text: `\n${embed}` } : { ch, text: embed };
 }
 
-/** A note with an embed added at its end, after one blank line. */
+/** A note with an embed added at its end, after one blank line. What is there stays, also the blanks at its end. */
 export function appendEmbed(text: string, embed: string): string {
-  const body = text.trimEnd();
-  return body ? `${body}\n\n${embed}\n` : `${embed}\n`;
+  const eol = text.includes('\r\n') ? '\r\n' : '\n', end = /\s*$/.exec(text)![0], isEmpty = end.length === text.length;
+  // Blanks in the last line would put the embed further in, and four of them make it code.
+  const ends = end.split('\n').length - 1, isOpen = !!text && !text.endsWith('\n'), missing = Math.max(isOpen ? 1 : 0, isEmpty ? 0 : 2 - ends);
+  return `${text}${eol.repeat(missing)}${embed}${eol}`;
 }

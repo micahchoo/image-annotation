@@ -1,14 +1,17 @@
 import { App, ButtonComponent, type Editor, MarkdownRenderChild, MarkdownView, Menu, Modal, Notice, Platform, Plugin, TFile, type WorkspaceLeaf } from 'obsidian';
 import type { BrokenRegion, Draft, ImageRef, Region } from './types';
 import { INDEX_PATH, ROOT, RegionStore } from './store';
-import { appendEmbed, CROP_LANGUAGE, embedInsertion, linkTarget, titleOf } from './region-note';
+import { appendEmbed, bodyOf, CROP_LANGUAGE, embedInsertion, linkTarget, titleOf } from './region-note';
 import { renderCrop, type CropHost } from './crop-block';
 import { articleImages, ImageCandidate, imageSize, isImage, prepareImage } from './media';
 import { scanMediaCleanup, trashUnusedMedia, type MediaCleanupOptions } from './media-cleanup';
 import { EDITOR_VIEW, ImageEditorView, type EditorState } from './editor-view';
 import { DEFAULT_SETTINGS, keepFoldersFresh, SettingsTab, type Settings } from './settings';
 import { ensureFolder } from './folders';
-import { changeNote, outsideSeen, saveOpen } from './open-notes';
+import { changeNote, outsideSeen, saveOpen, seenText } from './open-notes';
+import { freeFileName, publicAddress, shortName } from './note-names';
+import { NumberedModal, type Numbered } from './numbered-modal';
+import { readWords } from './legend-words';
 import { RegionHistory } from './history';
 import { BrokenWatch } from './broken-watch';
 import { REPAIR_VIEW, RepairView } from './repair-view';
@@ -92,6 +95,7 @@ export default class ImageAnnotationPlugin extends Plugin implements CropHost {
    this.chooseRegion('Choose a region to insert',[],r=>this.placeEmbed(editor,this.embedText(r,view.file?.path)));
   }});
   this.addCommand({id:'compare-regions',name:'Compare image regions',callback:()=>this.run(()=>this.compareHere())});
+  this.addCommand({id:'numbered-picture',name:'Make a numbered picture',callback:()=>this.numberedHere()});
   this.addCommand({id:'clean-unused-snapshots',name:'Clean up unused image snapshots',callback:()=>this.run(()=>this.reviewUnusedMedia())});
   this.addRibbonIcon('scan','Annotate an image',()=>this.chooseImage());
   this.registerEvent(this.app.workspace.on('file-menu',(menu,file)=>{
@@ -158,6 +162,10 @@ export default class ImageAnnotationPlugin extends Plugin implements CropHost {
   menu.addItem(item=>{
    item.setTitle('Annotate image').setIcon('scan').onClick(()=>this.run(()=>this.openImage(this.imageMenus.get(menu)!)));
    // A phone shows the menu as a sheet, with later sections below the edge of the screen.
+   if(Platform.isPhone)item.setSection('image');
+  });
+  if(this.isReady&&this.store.regionsForImage(candidate.value).length)menu.addItem(item=>{
+   item.setTitle('Make a numbered picture').setIcon('list-ordered').onClick(()=>this.numberedPicture(candidate.value));
    if(Platform.isPhone)item.setSection('image');
   });
  }
@@ -314,7 +322,7 @@ export default class ImageAnnotationPlugin extends Plugin implements CropHost {
  /**
   * Puts a region's embed at the cursor of the note the owner was last in. A note in reading view
   * has no cursor, and Obsidian does not save what its hidden editor is given, so there the embed
-  * goes at the end of the file. Says so only once the file holds it.
+  * goes at the end of the file. So it does when the tab shows another note by then. Says so only once the file holds it.
   */
  async insertRegion(region:Region){
   const view=this.insertView();
@@ -322,9 +330,15 @@ export default class ImageAnnotationPlugin extends Plugin implements CropHost {
   const file=view.file,embed=this.embedText(region,file.path);
   if(view.getMode()==='preview'){await this.addAtEnd(region,file);return;}
   await outsideSeen(this.app,file);
+  // The owner can have gone on meanwhile: then this tab shows another note, or none.
+  const isThere=()=>view.file===file&&view.getMode()==='source';
+  if(!isThere()){await this.addAtEnd(region,file);return;}
   const count=(text:string)=>text.split(embed).length,before=count(view.editor.getValue());
   this.placeEmbed(view.editor,embed);await saveOpen(this.app,file);
-  if(count(await this.app.vault.read(file))<=before)throw new Error(`“${region.title}” is not in ${file.basename} yet, because Obsidian did not save the note.`);
+  const isIn=count(await this.app.vault.read(file))>before;
+  // The tab was on its way to another note, and its editor was emptied with the embed in it.
+  if(!isIn&&!isThere()){await this.addAtEnd(region,file);return;}
+  if(!isIn)throw new Error(`“${region.title}” is not in ${file.basename} yet, because Obsidian did not save the note.`);
   new Notice(`Inserted “${region.title}” into ${file.basename}.`);
  }
  /** Asks for a note, most recently edited first, and adds the region's embed at its end. */
@@ -395,6 +409,48 @@ export default class ImageAnnotationPlugin extends Plugin implements CropHost {
   const note=this.app.workspace.getActiveFile(),isNote=this.app.workspace.getActiveViewOfType(MarkdownView)?.file===note;
   if(note&&isNote&&this.isReady&&shownIn(this.app,this.store,note).length>1){await this.compare({regions:[],note:note.path});return;}
   await this.browse(true);
+ }
+ /** The numbered picture of the image in front: in the editor, in a tab of its own, or in the note. When that is not one image, the owner chooses. */
+ private numberedHere(){
+  const {workspace,metadataCache}=this.app,all=[...new Set(this.store.allRegions().map(({source})=>source.path))].filter(path=>this.resourceUrl(path)).sort();
+  if(!all.length){new Notice('There are no regions yet. Annotate an image first.');return;}
+  const note=workspace.getActiveFile(),region=note&&this.store.regionAt(note.path),front=workspace.getActiveViewOfType(ImageEditorView)?.imagePath??(region&&!('problem' in region)?region.source.path:note?.path);
+  if(front&&all.includes(front)){this.numberedPicture(front);return;}
+  const shown=note?new Set([...Object.keys(metadataCache.resolvedLinks[note.path]??{}),...shownIn(this.app,this.store,note).flatMap(({id})=>this.store.getRegion(id)?.source.path??[])]):new Set<string>(),here=all.filter(path=>shown.has(path));
+  if(here.length===1){this.numberedPicture(here[0]);return;}
+  const choices=[...here,...all.filter(path=>!here.includes(path))];
+  new Picker(this.app,choices,path=>`${shown.has(path)?'This note · ':''}${path} (${counted(this.store.regionsForImage(path).length,'region')})`,path=>this.numberedPicture(path),'Choose an image with regions').open();
+ }
+ /** Shows an image with a number on each region and a legend, and writes that as a new picture when the owner says so. */
+ numberedPicture(path:string){
+  if(!this.store.regionsForImage(path).length){new Notice('This image has no regions yet. Draw one first.');return;}
+  // The file and not its path: it can be moved while the window is open.
+  const image=this.app.vault.getFileByPath(path);
+  this.track(new NumberedModal(this.app,{
+   cutter:new DeviceCutter(),read:()=>this.readNumbered(path),closed:modal=>this.untrack(modal),
+   open:async(cutter,image)=>{
+    if(await this.images.points(image)>this.images.most)throw new Error('This image is too large to open on this device. Make the picture on a computer.');
+    try{await cutter.open(await this.images.read(image),image);}catch{throw new Error('This image cannot be opened.');}
+   },
+   save:(picture,title)=>this.saveNumbered(image?.path??path,picture,title),
+  }));
+ }
+ private async readNumbered(path:string):Promise<Numbered>{
+  const {store}=this,regions=store.regionsForImage(path),article=regions.find(region=>region.source.articlePath)?.source.articlePath;
+  const entries=await Promise.all(regions.map(async({id,title,notePath,geometry})=>{const file=this.app.vault.getAbstractFileByPath(notePath);const {text,lacks}=readWords(file instanceof TFile?bodyOf(await seenText(this.app,file)):'');return{id,key:id,title,geometry,words:text,...(lacks?{lacks}:{})};}));
+  const broken=store.brokenRegions().filter(({imagePath})=>imagePath===path).length,changed=regions.filter(({notePath})=>this.pictureWord(notePath)).length;
+  const warnings=[broken?`${counted(broken,'region')} of this image cannot be shown, and ${broken===1?'is':'are'} not in the picture. Repair ${broken===1?'it':'them'} first with “Repair image regions”.`:'',changed?`The image changed under ${counted(changed,'region')}. Look if the numbers are in the right place.`:''].filter(Boolean);
+  return{path,size:await this.imageSize(this.resourceUrl(path)),title:nameOf(article??path).replace(/\.[^.]+$/,''),from:publicAddress(regions.find(region=>region.source.originalUrl)?.source.originalUrl??''),entries,warnings};
+ }
+ /** Writes the picture beside its image. The folder of the web images is cleaned up by the plugin, so from there it goes where Obsidian puts attachments. */
+ private async saveNumbered(path:string,picture:Blob,title:string){
+  const {vault,fileManager,workspace}=this.app,extension=picture.type==='image/png'?'png':'jpg',name=freeFileName(this.app,`${shortName(title.trim()||nameOf(path).replace(/\.[^.]+$/,''))} numbered`,extension);
+  const folder=path.includes('/')?path.slice(0,path.lastIndexOf('/')):'',article=this.store.regionsForImage(path).find(region=>region.source.articlePath)?.source.articlePath;
+  const target=path.startsWith(`${ROOT}/`)?await fileManager.getAvailablePathForAttachment(name,article):folder?`${folder}/${name}`:name,at=target.includes('/')?target.slice(0,target.lastIndexOf('/')):'';
+  if(at)await ensureFolder(this.app,at);
+  const file=await vault.createBinary(target,await picture.arrayBuffer());
+  new Notice(`Saved “${file.name}” ${at?`in the folder “${at}”`:'in the vault'}. The image itself is not changed.`,8000);
+  await workspace.getLeaf('tab').openFile(file);
  }
  /** Opens the wall of all regions, or brings its tab forward as it was left. `isPicking`: to select the regions of a comparison. */
  private async browse(isPicking=false){

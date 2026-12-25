@@ -151,6 +151,7 @@ export function mountRegionEditor(container: HTMLElement, options: RegionEditorO
   const headingText = element('span'); headingText.textContent = 'Regions';
   const count = element('span', 'region-editor__count');
   heading.append(headingText, count);
+  const numbered = iconButton('list-ordered', 'Make a numbered picture', 'region-editor__numbered'); numbered.hidden = !options.onNumbered; numbered.addEventListener('click', () => options.onNumbered?.()); heading.append(numbered);
   const empty = element('p', 'region-editor__empty');
   empty.textContent = 'No regions yet. Draw one on the image.';
   const list = element('div', 'region-editor__list');
@@ -1485,6 +1486,8 @@ export function mountRegionEditor(container: HTMLElement, options: RegionEditorO
   /** What waits until the editor has a size. */
   let whenSeen: (() => void) | undefined;
   const whenResized = () => {
+    // Without a size there is no place on the image: what is under way would be saved in its corner.
+    if (!stage.clientWidth || !stage.clientHeight) { touches.cancel(); dropPointer(); }
     inViewNow = undefined; const isOwn = !!(lostView || (follow && sight.zoom > 1)); if (!isOwn) sight.resized(); giveViewBack(); showFollowed(); if (isOwn && !lostView) sight.settled(); else showZoom(); followPointer();
     if (viewport.clientWidth) { const act = whenSeen; whenSeen = undefined; act?.(); }
     // A tab gets its size after it opens, and what was put back in it has a field by then.

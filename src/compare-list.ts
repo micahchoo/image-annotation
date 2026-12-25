@@ -1,6 +1,7 @@
 import type { App, TFile } from 'obsidian';
 import type { Compared } from './compare-table';
-import { freeName, titleOf } from './region-note';
+import { shortName } from './note-names';
+import { titleOf } from './region-note';
 import type { RegionStore } from './store';
 import { isFile } from './store';
 
@@ -39,23 +40,11 @@ export function comparedOf(app: App, store: RegionStore, ref: Ref): Compared {
 
 /** The text of the note that keeps a comparison: an embed of each region, which shows its crop and its words also without this tab. */
 export const noteOf = (embeds: string[]): string => `${embeds.join('\n\n')}\n\n`;
-/** So much of each name that two of them fit in a file name, which has at most 255 bytes. A letter of Hindi has three. */
-const NAME_BYTES = 100;
-function shortName(title: string): string {
-  const size = new TextEncoder(); let short = '', bytes = 0;
-  for (const letter of title) { bytes += size.encode(letter).length; if (short.length >= 50 || bytes > NAME_BYTES) return `${short.trimEnd()}…`; short += letter; }
-  return title;
-}
 /** A name for that note, from the names of the first regions. Never the name of a region alone: that is the name of its own note. */
 export function nameFor(titles: string[]): string {
   const [a, b] = titles.map(shortName);
   if (a === undefined) return 'Comparison';
   return b === undefined ? `Comparison of ${a}` : titles.length === 2 ? `${a} and ${b}` : `${a}, ${b} and ${titles.length - 2} more`;
-}
-/** Obsidian finds a note by its name alone, in any folder. So a new note takes no name that another note has: it would take over the links to that one. */
-export function freeNoteName(app: App, title: string): string {
-  const names = new Set(app.vault.getMarkdownFiles().map(({ path }) => titleOf(path).toLowerCase()));
-  return freeName(title, (name) => names.has(name.toLowerCase()));
 }
 /** What a workspace file says of a comparison. A person or another program can have changed it. */
 export function chosenIn(state: unknown): Chosen {

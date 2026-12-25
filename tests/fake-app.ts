@@ -40,6 +40,7 @@ export function fakeApp(notes: Record<string, string>, given = ['Media/pic.jpg',
     vault: {
       getMarkdownFiles: () => [...files.keys()].map(file),
       getFiles: () => [...files.keys(), ...images].map(file),
+      getAllLoadedFiles: () => { const paths = [...files.keys(), ...images], folders = new Set(paths.flatMap((path) => path.split('/').slice(0, -1).map((_, at, parts) => parts.slice(0, at + 1).join('/')))); return [...[...folders].map((path) => ({ path, name: path.split('/').at(-1)! })), ...paths.map(file)]; },
       getAbstractFileByPath: (path: string) => (files.has(path) || images.includes(path) ? file(path) : path === 'Regions' ? { path, children: [] } : null),
       create: vi.fn(async (path: string, text: string) => { files.set(path, text); return file(path); }),
       createFolder: vi.fn(async () => undefined),

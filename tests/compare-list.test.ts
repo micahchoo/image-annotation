@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 vi.mock('obsidian', async () => ({ parseYaml: (await import('yaml')).parse }));
 import type { App, TFile } from 'obsidian';
-import { chosenIn, comparedOf, freeNoteName, nameFor, noteOf, refsOf, shownIn } from '../src/compare-list';
+import { chosenIn, comparedOf, nameFor, noteOf, refsOf, shownIn } from '../src/compare-list';
+import { freeNoteName } from '../src/note-names';
 import { RegionStore } from '../src/store';
 import { fakeApp } from './fake-app';
 

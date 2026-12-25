@@ -3,8 +3,9 @@ import type { BrokenRegion, Geometry, ImageRef, KeptNote, LastKnown, LineChange,
 import { ensureFolder } from './folders';
 import { geometryIsUsable } from './geometry';
 import { snapshotSourceName } from './image-paths';
-import { CROP_LANGUAGE, P, formatShape, freeName, idFromPath, isShapeLike, isWhole, linkTarget, linksImage, newRegionNote, parseShape, propertyText, readRegion, setShape, shapeOf, signsOf, swapShape, titleOf } from './region-note';
+import { CROP_LANGUAGE, P, formatShape, idFromPath, isShapeLike, isWhole, linkTarget, linksImage, newRegionNote, parseShape, propertyText, readRegion, setShape, shapeOf, signsOf, swapShape, titleOf } from './region-note';
 import { headOf, lineWith, propertyLine, swapLines, yamlOf } from './note-properties';
+import { freeNoteName } from './note-names';
 import { isSameNote, linkTargets, rewriteLinks } from './note-links';
 import { changeNote, outsideSeen, saveOpen } from './open-notes';
 import { copyId, haveOneOrigin, isNamedAsCopy, whichNote, type RegionRef } from './same-region';
@@ -174,7 +175,7 @@ export class RegionStore {
 
   async create(source: ImageRef, geometry: Geometry, title: string, folder = this.folder()): Promise<Region> {
     await ensureFolder(this.app, folder);
-    const name = freeName(title, this.isTaken(folder));
+    const name = freeNoteName(this.app, title);
     const notePath = `${folder}/${name}.md`;
     const region: Region = { id: `r-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`, title: name, notePath, source, geometry };
     await this.app.vault.create(notePath, newRegionNote(region, (path) => this.link(path, notePath)));
@@ -206,11 +207,10 @@ export class RegionStore {
     return { region: updated, before, after };
   }
 
-  /** Names a region, numbered when the name is taken. */
+  /** Names a region, numbered when another note has the name, in any folder. */
   async rename(ref: string | RegionRef, title: string): Promise<Region> {
-    const region = this.require(ref), folder = parentOf(region.notePath);
-    const isTaken = this.isTaken(folder), name = freeName(title, (candidate) => candidate !== region.title && isTaken(candidate));
-    return this.moveTo(region, name);
+    const region = this.require(ref);
+    return this.moveTo(region, freeNoteName(this.app, title, region.notePath));
   }
 
   /** Gives a region called `expected` exactly the name `title`, or refuses. */
@@ -302,8 +302,7 @@ export class RegionStore {
   /** Gives a hidden note a name that Obsidian shows. Only while it still holds a region. */
   async showHidden(notePath: string): Promise<NoteMove> {
     if (!await this.readHidden(notePath)) throw new Refused('the hidden note is not there any more, or it was changed');
-    const folder = parentOf(notePath), name = freeName(titleOf(notePath), this.isTaken(folder));
-    return this.move({ from: notePath, to: pathIn(folder, name) });
+    return this.move({ from: notePath, to: pathIn(parentOf(notePath), freeNoteName(this.app, titleOf(notePath))) });
   }
 
   /** Takes a repair back, or makes it again. Refuses when the note does not hold what the repair wrote. */
@@ -419,11 +418,6 @@ export class RegionStore {
       if (!file || metadataCache.getFirstLinkpathDest(link, from) === file) return undefined;
       return metadataCache.fileToLinktext(file, from, isWiki && !/\.md$/i.test(link));
     });
-  }
-
-  /** A name another note has, or one that a link would take for another file: [[Eyes.png]] is the picture. */
-  private isTaken(folder: string): (name: string) => boolean {
-    return (name) => !!this.app.vault.getAbstractFileByPath(pathIn(folder, name)) || (name.includes('.') && this.app.vault.getFiles().some((file) => file.name.toLowerCase() === name.toLowerCase()));
   }
 
   private async moveTo(region: Region, title: string): Promise<Region> {

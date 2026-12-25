@@ -129,7 +129,11 @@ describe('where an inserted embed goes', () => {
 describe('an embed added at the end of a note', () => {
   it('follows the last line after a blank line', () => {
     expect(appendEmbed('Some writing.\n', '![[Eyes]]')).toBe('Some writing.\n\n![[Eyes]]\n');
-    expect(appendEmbed('Some writing.\n\n\n', '![[Eyes]]')).toBe('Some writing.\n\n![[Eyes]]\n');
+    expect(appendEmbed('Some writing.', '![[Eyes]]')).toBe('Some writing.\n\n![[Eyes]]\n');
+  });
+
+  it('keeps every blank that is there', () => {
+    for (const [text, more] of [['a\n\n\n', ''], ['a  \n', '\n'], ['a\n\n    ', '\n'], ['a\r\nb\r\n', '\r\n'], ['\n\n', ''], ['  ', '\n'], ['a  ', '\n\n']]) expect(appendEmbed(text, '![[E]]')).toBe(`${text}${more}![[E]]${text.includes('\r') ? '\r\n' : '\n'}`);
   });
 
   it('is the whole note when the note is empty', () => {

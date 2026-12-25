@@ -48,6 +48,8 @@ export function listenForTouch({ root, surface, ignores }: TouchArea, handlers: 
 
   const down = (event: PointerEvent) => {
     if (event.button !== 0) return;
+    // The same listener again is no second one. The document is the one of this touch: the tab can be in another window by the next.
+    for (const type of ['pointerup', 'pointercancel'] as const) root.ownerDocument.addEventListener(type, liftBeside, { capture: true, signal: abort.signal });
     // The first finger of a new touch: any finger still recorded was lifted where nobody told us.
     if (event.pointerType === 'touch' && event.isPrimary) { fingers.clear(); spread = undefined; if (stroke !== pen) cancel(); }
     if (event.pointerType === 'pen') { cancel(); fingers.clear(); spread = undefined; pen = stroke = event.pointerId; }
@@ -76,6 +78,11 @@ export function listenForTouch({ root, surface, ignores }: TouchArea, handlers: 
     if (event.type === 'pointercancel') cancel(); else { stroke = undefined; handlers.end(event); }
   };
 
+  /**
+   * When Obsidian takes the tab out of the page and puts it back, as at a split, the browser forgets which element had the finger. If
+   * the finger then lifts without another movement, that is told to what is under it now, and that can be anything on the page.
+   */
+  const liftBeside = (event: PointerEvent) => { if ((fingers.has(event.pointerId) || event.pointerId === pen) && !surface.contains(event.target as Node)) lift(event); };
   const abort = new AbortController();
   // The hand that holds a pen. Its touches are taken at the root, before the controls or the
   // surface see them, and so are the touches it had made before the pen came down.

@@ -29,6 +29,12 @@ export async function outsideSeen(app: App, file: TFile): Promise<void> {
   for (let i = 0; i < TRIES && !await isAsKnown(app, file); i++) await new Promise((done) => { window.setTimeout(done, REST); });
 }
 
+/** The text of a note as its owner sees it: what is typed in an open tab and not saved yet is in it. Writes nothing. */
+export async function seenText(app: App, file: TFile): Promise<string> {
+  const known = await app.vault.read(file), typed = openIn(app, file).filter((view) => view.getMode?.() === 'source').map((view) => view.getViewData?.()).find((text) => text !== undefined && plain(text) !== plain(known));
+  return typed ?? known;
+}
+
 /** Writes what is typed in the open tabs of a note, so that a change starts from the note as it is seen. A tab with the words of the file writes nothing. */
 export async function saveOpen(app: App, file: TFile): Promise<void> {
   const isAhead = async (view: Partial<MarkdownView>) => plain(view.getViewData?.() ?? '') !== plain(await app.vault.read(file));

@@ -1,5 +1,5 @@
 import { setIcon } from 'obsidian';
-import { browse, followed, limitsIn, lineOf, linesIn, nameOf, ORDERS, isSameLimit, stepOn, wallOf, withLimit, wordFor, type Choice, type Entry, type Found, type Group, type Limit, type Order, type Wall, type Wish } from './browse-list';
+import { browse, followed, limitsIn, lineOf, linesIn, nameOf, ORDERS, isSameLimit, shortNamesOf, stepOn, wallOf, withLimit, wordFor, type Choice, type Entry, type Found, type Group, type Limit, type Order, type Wall, type Wish } from './browse-list';
 import { MOST } from './compare-sight';
 import { counted } from './repairs';
 import type { NoCrop, Wanted } from './region-crops';
@@ -76,6 +76,8 @@ export class RegionWall {
   private picked?: string[]; private readonly picker: HTMLElement; private readonly pickButton: HTMLElement;
   private readonly pickSays: HTMLElement; private readonly compareButton: HTMLButtonElement;
   private texts = new Map<string, { mtime: number; text: string }>();
+  /** What the cards call the images and the source notes. */
+  private names = new Map<string, string>();
   /** Where to be once the regions are read and the tab has a size. */
   private seek?: { notePath: string; below: number };
   /** The regions, or what is asked for, changed since the wall was drawn. `isAsked`: by the owner, so it begins at its top. */
@@ -208,6 +210,7 @@ export class RegionWall {
     if (this.isStale && !entries) { this.status.setText('Reading the regions…'); return; }
     if (entries) {
       if (this.words.trim()) void this.read(entries);
+      this.names = new Map([...shortNamesOf(entries.flatMap(({ image }) => image ?? [])), ...shortNamesOf(entries.flatMap(({ article }) => article ?? []))]);
       this.isStale = false; this.groups = browse(entries, this.wish, (path) => this.texts.get(path)?.text ?? '');
       this.all = this.groups.flatMap(({ found }) => found); this.places = new Map(this.all.map(({ entry }, at) => [entry.notePath, at]));
       if (this.picked) { const there = new Set(entries.filter(isWanted).map(({ notePath }) => notePath)), left = this.picked.filter((path) => there.has(path)); isFewer = left.length < this.picked.length; this.picked = left; }
@@ -300,9 +303,9 @@ export class RegionWall {
   }
   private fill(card: Card, { entry, says }: Found, place: number) {
     const { image, article, title, fault, problem, notePath } = entry, isChanged = !fault && this.options.isChanged(notePath), [wanted] = wantedOf(entry), crop = wanted && this.crops.at(wanted), none = fault ? fault === 'image' ? 'The image is missing' : 'Cannot be shown' : typeof crop === 'string' ? NO_CROP[crop] : undefined;
-    const from = this.order.value === 'image' ? article && nameOf(article) : image && nameOf(image);
+    const from = this.order.value === 'image' ? article && this.names.get(article) : image && this.names.get(image);
     card.el.dataset.note = notePath; card.el.toggleClass('is-broken', !!fault); card.pick(this.picked && this.picked.indexOf(notePath) + 1);
-    card.fill({ title, sub: says ?? (isChanged ? 'The picture changed' : from ?? ''), says: [title, image && `on ${nameOf(image)}`, problem ?? none, isChanged && 'the picture changed under it'].filter(Boolean).join(', '), place: `${place + 1} of ${this.all.length}`, none, isBroken: !!fault, crop: crop instanceof Blob ? crop : undefined });
+    card.fill({ title, sub: says ?? (isChanged ? 'The picture changed' : from ?? ''), says: [title, image && `on ${this.names.get(image) ?? nameOf(image)}`, problem ?? none, isChanged && 'the picture changed under it'].filter(Boolean).join(', '), place: `${place + 1} of ${this.all.length}`, none, isBroken: !!fault, crop: crop instanceof Blob ? crop : undefined });
   }
 
   // Keys --------------------------------------------------------------------

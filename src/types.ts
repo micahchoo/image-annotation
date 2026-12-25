@@ -141,6 +141,8 @@ export interface RegionEditorOptions {
  onInsertElsewhere?(region: Region): void;
  /** Lets the owner choose another region, and shows the two beside each other. */
  onCompare?(region: Region): void;
+ /** Makes a picture of the image with a number on each region. */
+ onNumbered?(): void;
  /** The name of the note an insert would go into, or undefined when no note is open. Never a region's own note. */
  insertTarget?(): string | undefined;
  /** What a region dragged from the list drops into a note as. */

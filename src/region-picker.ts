@@ -1,5 +1,5 @@
 import type { App, FuzzyMatch } from 'obsidian';
-import { nameOf } from './browse-list';
+import { shortNamesOf } from './browse-list';
 import { OnePressPicker } from './one-press-picker';
 import type { NoCrop, Wanted } from './region-crops';
 import type { Region } from './types';
@@ -9,13 +9,13 @@ export interface Crops { at(wanted: Wanted): Blob | NoCrop | undefined; want(wan
 
 /** A list of regions to choose from, each with its crop: a name such as “Untitled region 12” tells nobody which one it is. */
 export class RegionPicker extends OnePressPicker<Region> {
-  private readonly crops: Crops; private rows: Array<{ box: HTMLElement; wanted: Wanted }> = []; private readonly urls = new Map<Blob, string>(); private frame?: number;
+  private readonly names: Map<string, string>; private readonly crops: Crops; private rows: Array<{ box: HTMLElement; wanted: Wanted }> = []; private readonly urls = new Map<Blob, string>(); private frame?: number;
 
   constructor(app: App, private readonly regions: Region[], crops: (ready: () => void) => Crops, private readonly choose: (region: Region) => void, placeholder: string) {
-    super(app); this.setPlaceholder(placeholder); this.crops = crops(() => this.draw()); this.modalEl.addClass('ia-picker');
+    super(app); this.names = shortNamesOf(regions.map(({ source }) => source.articlePath ?? source.path)); this.setPlaceholder(placeholder); this.crops = crops(() => this.draw()); this.modalEl.addClass('ia-picker');
   }
   getItems() { return this.regions; }
-  getItemText({ title, source }: Region) { return `${title} · ${nameOf(source.articlePath ?? source.path)}`; }
+  getItemText({ title, source }: Region) { return `${title} · ${this.names.get(source.articlePath ?? source.path)}`; }
   onChooseItem(region: Region) { this.close(); window.setTimeout(() => this.choose(region), 0); }
   override renderSuggestion(match: FuzzyMatch<Region>, el: HTMLElement) {
     const { item: { source: { path }, geometry } } = match;

@@ -355,6 +355,12 @@ describe('a finger on the image', () => {
     return svg;
   };
 
+  it('saves a moved region also when the lift is told to another part of the page', async () => {
+    const svg = mountTouch([region('r-1', 'Eyes')]); tap(svg, 100, 100); await flush(); const shape = host.querySelector('.region-editor__region')!;
+    finger(shape, 'pointerdown', 100, 100); finger(shape, 'pointermove', 140, 100); finger(shape, 'pointermove', 180, 100); finger(document.body, 'pointerup', 180, 100); await flush();
+    expect(options.onUpdate).toHaveBeenCalledOnce();
+  });
+
   it('marks the image, and only the image, as a place where Obsidian must not start a sidebar swipe', () => {
     mountTouch();
     expect(q('.region-editor__stage').dataset.ignoreSwipe).toBe('true');

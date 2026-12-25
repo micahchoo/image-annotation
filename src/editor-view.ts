@@ -220,6 +220,7 @@ export class ImageEditorView extends ItemView {
       onInsert: (region) => this.plugin.run(() => this.plugin.insertRegion(region)),
       onInsertElsewhere: (region) => this.plugin.insertRegionElsewhere(region),
       onCompare: (region) => this.plugin.compareWith(region),
+      onNumbered: () => this.plugin.run(async () => { await this.handle?.flush(); this.plugin.numberedPicture(this.state?.path ?? state.path); }),
       insertTarget: () => this.plugin.insertTarget(),
       dragText: (region) => this.plugin.embedText(region),
       renderDetails: (region, el) => this.renderDetails(region, el),

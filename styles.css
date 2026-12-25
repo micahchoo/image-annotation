@@ -351,3 +351,51 @@ body:not(.is-mobile) .ia-compare__grid { padding-bottom: var(--size-4-8); }
 @media (max-height: 500px) { .is-phone .ia-compare__words { height: 44px; } .is-phone .ia-compare__text { display: none; } .is-phone .ia-compare__status { height: 1.3em; white-space: nowrap; } }
 @media (forced-colors: active) { .ia-compare .ia-compare__modes button.is-active, .ia-compare__bar .clickable-icon.is-active, .ia-wall .ia-wall__select.is-active { outline: 2px solid Highlight; } }
 @media (forced-colors: active) { .ia-wall__card.is-broken .ia-wall__none { color: CanvasText; } }
+
+/* The numbered picture, as it will be written, and what is in it. */
+.modal.ia-numbered { width: min(1200px, 94vw); height: min(900px, 90vh); max-width: none; display: flex; flex-direction: column; }
+.ia-numbered .modal-content { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: var(--size-4-3); overflow: hidden; }
+.ia-numbered__body { flex: 1; min-height: 0; display: flex; gap: var(--size-4-4); }
+.ia-numbered__shown { position: relative; flex: 1; min-width: 0; display: flex; }
+/* The ground is another one than the paper, so that the edge of the picture is seen in a light and in a dark theme. */
+.ia-numbered__view { flex: 1; min-width: 0; overflow: auto; padding: 12px; border-radius: var(--radius-m); background: var(--background-modifier-border); }
+.ia-numbered__view:focus { outline: none; }
+.ia-numbered__view:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: -2px; }
+.ia-numbered__view canvas { display: block; width: 100%; height: auto; cursor: zoom-in; }
+.ia-numbered__view.is-close canvas { width: 250%; cursor: zoom-out; }
+.ia-numbered__view.is-empty canvas { visibility: hidden; }
+.ia-numbered .ia-numbered__larger { position: absolute; top: 20px; inset-inline-end: 28px; padding: 6px; background: var(--background-primary); box-shadow: var(--shadow-s); }
+.ia-numbered .ia-numbered__larger[aria-pressed="true"] { background: var(--interactive-accent); color: var(--text-on-accent); }
+.ia-numbered__side { width: 290px; flex: none; min-height: 0; display: flex; flex-direction: column; gap: 8px; overflow: auto; padding: 2px; }
+.ia-numbered__field { flex: none; display: flex; flex-direction: column; gap: 2px; font-size: var(--font-ui-small); color: var(--text-muted); }
+.ia-numbered__field :is(input, select) { width: 100%; }
+.ia-numbered__side p { flex: none; margin: 4px 0 0; font-size: var(--font-ui-small); color: var(--text-muted); overflow-wrap: anywhere; }
+.ia-numbered__side .ia-numbered__warning { color: var(--text-normal); padding: 8px; border-inline-start: 3px solid var(--text-warning); background: var(--background-secondary); }
+.ia-numbered__row { display: flex; align-items: baseline; gap: 6px; padding: 4px; border-radius: var(--radius-s); font-size: var(--font-ui-small); }
+.ia-numbered__row:hover { background: var(--background-modifier-hover); }
+.ia-numbered__row input { flex: none; margin: 0; align-self: center; }
+.ia-numbered__number { flex: none; min-width: 1.8em; text-align: end; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.ia-numbered__title { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+/* Why words of a region are not there. */
+.ia-numbered__lacks { flex: none; padding: 0 6px; border-radius: var(--radius-s); color: var(--text-normal); background: var(--background-modifier-border); font-size: var(--font-ui-smaller); }
+.ia-numbered__row.is-out .ia-numbered__title { color: var(--text-muted); }
+.ia-numbered__bar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.ia-numbered__status { flex: 1; min-width: 160px; font-size: var(--font-ui-small); color: var(--text-muted); }
+.ia-numbered .is-busy { cursor: progress; }
+.is-mobile .ia-numbered__row { min-height: 44px; align-items: center; }
+.is-mobile .ia-numbered :is(.ia-numbered__bar button, .ia-numbered__field input, .ia-numbered__field select, .ia-numbered__larger) { min-height: 44px; min-width: 44px; }
+.is-phone .modal.ia-numbered { width: 100%; height: 100%; }
+.is-phone .ia-numbered__view { padding: 6px; }
+.is-phone .ia-numbered__view.is-close canvas { width: 350%; }
+.is-phone .ia-numbered__bar button { flex: 1; }
+/* In a narrow window, as on a phone, the picture is over the choices, and both have their own way to scroll. */
+.modal.ia-numbered { container-type: inline-size; }
+@container (max-width: 640px) {
+  .ia-numbered__body { flex-direction: column; gap: 8px; }
+  .ia-numbered__shown { flex: 1 1 50%; min-height: 0; }
+  .ia-numbered__side { flex: 1 1 50%; width: 100%; }
+  .ia-numbered__status { flex-basis: 100%; }
+}
+.region-editor__sidebar-heading { align-items: center; gap: 8px; }
+.region-editor__sidebar-heading .region-editor__count { margin-inline-end: auto; }
+.is-mobile .region-editor__numbered { min-width: 44px; min-height: 44px; margin-block: -8px; }

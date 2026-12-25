@@ -83,3 +83,5 @@ it('offers as limits only what leaves some out, and takes one away with a press'
   entries = [entry(1, { image: 'a.jpg', tags: ['#x'] }), entry(2, { image: 'b.jpg' })]; show(); q('.ia-wall__filter').click(); const [offers, chosen] = options.choose.mock.calls[0]; expect(offers.map((offer: { limit: { value: string } }) => offer.limit.value).sort()).toEqual(['#x', 'a.jpg', 'b.jpg']);
   chosen({ kind: 'tag', value: '#x' }); expect(names()).toEqual(['Region 1']); q('.ia-wall__chip').click(); expect(names()).toHaveLength(2);
 });
+
+it('tells images with one name apart below each region', () => { entries = [entry(1, { image: 'C/1201/page.jpg' }), entry(2, { image: 'C/1208/page.jpg' }), entry(3, { image: 'eyes.jpg' })]; show(); expect(cards().map((card) => card.querySelector('.ia-wall__sub')!.textContent)).toEqual(['eyes', '1208/page', '1201/page']); });

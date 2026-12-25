@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { browse, limitsIn, linesIn, stepOn, wallOf, withLimit, type Entry, type Wish } from '../src/browse-list';
+import { shortNamesOf, browse, limitsIn, linesIn, stepOn, wallOf, withLimit, type Entry, type Wish } from '../src/browse-list';
 
 const entry = (title: string, more: Partial<Entry> = {}): Entry => ({ notePath: `Regions/${title}.md`, id: `r-${title}`, title, image: 'Scans/page 1.jpg', tags: [], ...more });
 const texts: Record<string, string> = { 'Regions/Untitled.md': 'What he holds is the left hand of the pilot, seen from the side of the harbour wall.' };
@@ -54,4 +54,9 @@ describe('the lines of the wall', () => {
     expect(stepOn(wall, 2, 'right')).toBe(3); expect(stepOn(wall, 6, 'right')).toBe(6); expect(stepOn(wall, 0, 'left')).toBe(0);
     expect(stepOn(wall, 2, 'down')).toBe(4); expect(stepOn(wall, 3, 'down')).toBe(5); expect(stepOn(wall, 6, 'up')).toBe(4); expect(stepOn(wall, 1, 'up')).toBe(1); expect(stepOn(wall, 1, 'down', 9)).toBe(6);
   });
+});
+
+it('calls files with one name by the shortest end of the path that tells them apart', () => {
+  const names = shortNamesOf(['C/1201/page.jpg', 'C/1208/page.jpg', 'D/1208/page.jpg', 'eyes.png', 'page.png', 'eyes.png']);
+  expect([...names.values()]).toEqual(['C/1201/page.jpg'.slice(2, -4), 'C/1208/page', 'D/1208/page', 'page.png', 'eyes']); expect([...shortNamesOf(['a.jpg', 'a.png']).values()]).toEqual(['a.jpg', 'a.png']);
 });

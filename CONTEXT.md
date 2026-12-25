@@ -54,6 +54,13 @@ region fills its place. Same scale: one pixel of each image is equally large.
 That is the true scale only when the images have the same resolution, which the
 plugin does not know.
 
+**Numbered picture.** A new image file for a person without the vault: the image
+with a number on each region, and a legend. It does not follow later changes.
+
+**Legend.** What each number of a numbered picture means: the name of the region
+and its words, without Markdown signs and without comments. When it is not sure
+what is hidden in a note, the legend has none of its words, and the window says so.
+
 ## Retired words
 
 **Connection**, **attachment**, **caption**, **caption file**, **reference

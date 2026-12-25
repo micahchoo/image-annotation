@@ -1,9 +1,10 @@
 import { ItemView, Menu, Notice, Platform, type ViewStateResult, type WorkspaceLeaf } from 'obsidian';
 import type ImageAnnotationPlugin from './main';
-import { chosenIn, comparedOf, freeNoteName, nameFor, noteOf, refsOf, type Chosen, type Ref } from './compare-list';
+import { chosenIn, comparedOf, nameFor, noteOf, refsOf, type Chosen, type Ref } from './compare-list';
 import { CompareParts } from './compare-parts';
 import { CompareTable, type Compared, type TableState } from './compare-table';
 import { MOST } from './compare-sight';
+import { freeNoteName } from './note-names';
 import { onePress, once } from './one-press';
 import { DeviceCutter } from './region-cutter';
 import { excerpt, titleOf } from './region-note';

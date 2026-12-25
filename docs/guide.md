@@ -108,6 +108,40 @@ A comparison that you do not keep stays in its tab, also after Obsidian starts a
 
 You cannot turn an image, lay one image over another, or measure in centimetres.
 
+## Make a numbered picture
+
+A person who does not have your vault cannot see your regions. A **numbered picture** is one image file that shows them: the image, a number on each region, and a **legend** that says what each number means.
+
+1. Open the image in the editor and select **Make a numbered picture**, above the list of regions. You can also run the command, or right-click an image that has regions.
+2. A window shows the picture as it will be saved. Select the picture to see it larger.
+3. Choose what is in it:
+
+| Choice | What it does |
+| --- | --- |
+| **Title** | The line above the image, and the name of the file |
+| **Text** | Only the names, the start of each text (240 letters, or 120 with more than 24 regions), or all of each text |
+| **Order** | The numbers go from top to bottom, or the oldest region is first |
+| **Web address** | For a web image: the address below the legend. A password in it and the part after a question mark are left out. Clear the field to show no address |
+| The boxes | Clear a box to leave a region out |
+
+4. Select **Save picture**. The new file is beside the image, and opens in a tab. If the disk is full, a part of a file can stay there: delete it. For a web image, it goes where Obsidian puts attachments.
+
+**Copy picture** puts the picture on the clipboard, to paste in a mail or a document. Obsidian on a phone cannot do this. **Copy text** copies the legend as plain text.
+
+Read the legend before you give the picture away: it shows what you wrote in your region notes. These things are not in it:
+
+- Comments (`%%…%%` and `<!-- … -->`), properties, embeds and images.
+- The address of a link, or the note that it leads to, if the link has a text of its own. A link without one shows the name of the note or the address, as in Obsidian.
+- Code blocks with a language, because they can be queries. The region then has the mark **Code left out**. Code blocks without a language are in the legend.
+
+Sometimes the plugin cannot be sure what is hidden in a note: for example, one `%%` without a partner, a comment beside code in a list, or HTML. Then no text of that region is in the legend. The region has the mark **Text left out**, and the window says how many there are. To get the text in the legend, make the note simpler and open the window again.
+
+The paper is always white, also in a dark theme. If a region is very small, its number is beside it with a line, and the legend shows the region large, if there is room. If the texts are too long for one picture, they are cut, or only the names are there. The window says so. One picture can have 400 regions at most.
+
+The longest side of the image is at most 3500 pixels in the picture, which is sharp on a sheet of A4. A photo becomes a JPEG file, and a drawing a PNG file. A drawing of more than 8 MB as PNG also becomes a JPEG file. The numbered picture does not follow later changes: make a new one. The original image and your notes do not change, and the plugin sends nothing.
+
+On a phone, an image with more than 50 million pixels cannot be opened for this. Use a computer.
+
 ## Edit a region
 
 [Find the region](#find-a-region-again) and select it, or select the button on its crop.
